@@ -26,7 +26,7 @@ import Campaigns from './pages/Campaigns';
 import CampaignBuilder from './pages/CampaignBuilder';
 import DefaultTracks from './pages/DefaultTracks';
 import PodcastHub from './pages/PodcastHub';
-import VisitorInsights from './pages/VisitorInsights';
+import Visitors from './pages/Visitors';
 import HostStudioResumePill from './components/HostStudioResumePill';
 import MarketplaceRevenue from './pages/MarketplaceRevenue';
 import Social from './pages/Social';
@@ -77,7 +77,7 @@ function AppRoutes() {
       <Route path="/email-campaigns" element={<Navigate to="/campaigns?channel=email" replace />} />
       <Route path="/lounge-defaults" element={<RequireAdmin><DefaultTracks /></RequireAdmin>} />
       <Route path="/podcast" element={<RequireAdmin><PodcastHub /></RequireAdmin>} />
-      <Route path="/visitor-insights" element={<RequireAdmin><VisitorInsights /></RequireAdmin>} />
+      <Route path="/visitor-insights" element={<RequireAdmin><Visitors /></RequireAdmin>} />
       <Route path="/withdrawals" element={<Navigate to="/finance?tab=payouts" replace />} />
       <Route path="/marketplace" element={<RequireAdmin><MarketplaceRevenue /></RequireAdmin>} />
       <Route path="/social" element={<RequireAdmin><Social /></RequireAdmin>} />

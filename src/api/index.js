@@ -152,6 +152,15 @@ export const analyticsAPI = {
   getRecent: (params = {}) => api.get('/analytics/visitors/recent', { params }),
 };
 
+// Landing-site visitor analytics (Visitor insights page). `query` is a
+// URLSearchParams string: range=7d | from=…&to=… plus session filters.
+export const visitorsAPI = {
+  overview: (query) => api.get(`/admin/visitors/overview?${query}`).then((r) => r.data),
+  live:     ()      => api.get('/admin/visitors/live').then((r) => r.data),
+  sessions: (query) => api.get(`/admin/visitors/sessions?${query}`).then((r) => r.data),
+  session:  (id)    => api.get(`/admin/visitors/sessions/${encodeURIComponent(id)}`).then((r) => r.data),
+};
+
 // Pitch deck & prospects
 export const pitchAPI = {
   getProspects: (params) => api.get('/pitch/prospects', { params }),
