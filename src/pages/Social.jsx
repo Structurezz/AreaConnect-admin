@@ -325,7 +325,17 @@ function Editor({ post, options, onChange, onClose }) {
           {drawing(post) && <span className="badge inline-flex items-center gap-1"><Loader2 size={11} className="animate-spin" /> Drawing</span>}
         </div>
         {post.scheduledFor && <p className="text-[12px] text-[#475467] flex items-center gap-1.5"><CalendarClock size={13} /> {when(post.scheduledFor)} (Lagos)</p>}
-        {post.renderStatus === 'failed' && <p className="text-[12px] rounded-lg p-2.5" style={{ background: '#FEF3F2', color: '#B42318' }}>Drawing failed: {post.renderError}</p>}
+        {post.renderStatus === 'failed' && (
+          <div className="text-[12px] rounded-lg p-2.5" style={{ background: '#FEF3F2', color: '#B42318' }}>
+            Drawing failed: {post.renderError}
+            {editable && (
+              <button type="button" className="btn-outline mt-2 text-[12px] px-2.5 py-1 rounded-lg inline-flex items-center gap-1.5 disabled:opacity-50" disabled={!!busy}
+                onClick={() => run('retry', () => socialAPI.redraw(post._id, {}), 'Drawing it again')}>
+                {busy === 'retry' ? <Spinner size={12} /> : <RefreshCw size={12} />} Try again
+              </button>
+            )}
+          </div>
+        )}
         {post.error && <p className="text-[12px] rounded-lg p-2.5" style={{ background: '#FEF3F2', color: '#B42318' }}>{post.error}</p>}
         {post.instagram?.status === 'failed' && <p className="text-[12px] rounded-lg p-2.5" style={{ background: '#FEF3F2', color: '#B42318' }}>Instagram: {post.instagram.error}</p>}
         <div className="flex flex-wrap gap-2">
