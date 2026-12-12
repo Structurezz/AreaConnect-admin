@@ -29,6 +29,7 @@ import PodcastHub from './pages/PodcastHub';
 import VisitorInsights from './pages/VisitorInsights';
 import HostStudioResumePill from './components/HostStudioResumePill';
 import MarketplaceRevenue from './pages/MarketplaceRevenue';
+import Social from './pages/Social';
 
 function RequireAdmin({ children }) {
   const { user, loading } = useAuth();
@@ -78,6 +79,7 @@ function AppRoutes() {
       <Route path="/visitor-insights" element={<RequireAdmin><VisitorInsights /></RequireAdmin>} />
       <Route path="/withdrawals" element={<Navigate to="/finance?tab=payouts" replace />} />
       <Route path="/marketplace" element={<RequireAdmin><MarketplaceRevenue /></RequireAdmin>} />
+      <Route path="/social" element={<RequireAdmin><Social /></RequireAdmin>} />
       <Route path="/calls" element={<RequireAdmin><Calls /></RequireAdmin>} />
       <Route path="/call-credits" element={<RequireAdmin><CallCredits /></RequireAdmin>} />
       <Route path="/transactions" element={<Navigate to="/finance?tab=transactions" replace />} />

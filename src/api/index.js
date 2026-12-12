@@ -281,3 +281,24 @@ export const creditAdminAPI = {
   grants:      () => api.get('/admin/credits/grants'),
   grant:       (payload) => api.post('/admin/credits/grant', payload),
 };
+
+// Social posts (Facebook / Instagram) — drafts, review queue, history
+export const socialAPI = {
+  options:   ()                => api.get('/social/options'),
+  upcoming:  (days = 3)        => api.get('/social/upcoming', { params: { days } }),
+  history:   (limit = 40)      => api.get('/social/history', { params: { limit } }),
+  prepare:   (slotKey)         => api.post('/social/prepare', { slotKey }),
+  create:    (data)            => api.post('/social/posts', data),
+  get:       (id)              => api.get(`/social/posts/${id}`),
+  image:     (id)              => api.get(`/social/posts/${id}/image`, { responseType: 'blob' }),
+  video:     (id)              => api.get(`/social/posts/${id}/video`, { responseType: 'blob' }),
+  caption:   (id, caption)     => api.patch(`/social/posts/${id}`, { caption }),
+  redraw:    (id, data)        => api.post(`/social/posts/${id}/redraw`, data),
+  reject:    (id)              => api.post(`/social/posts/${id}/reject`),
+  restore:   (id)              => api.post(`/social/posts/${id}/restore`),
+  platforms: (id, platforms)   => api.post(`/social/posts/${id}/platforms`, { platforms }),
+  publish:   (id)              => api.post(`/social/posts/${id}/publish`),
+  send:      (id, platform)    => api.post(`/social/posts/${id}/send/${platform}`),
+  ai:        (id, data)        => api.post(`/social/posts/${id}/ai`, data),
+  refreshStats: ()             => api.post('/social/stats/refresh'),
+};
