@@ -302,4 +302,5 @@ export const socialAPI = {
   send:      (id, platform)    => api.post(`/social/posts/${id}/send/${platform}`),
   ai:        (id, data)        => api.post(`/social/posts/${id}/ai`, data),
   refreshStats: ()             => api.post('/social/stats/refresh'),
+  settings:  (data)            => api.patch('/social/settings', data),
 };

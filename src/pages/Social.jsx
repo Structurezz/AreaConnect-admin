@@ -392,13 +392,29 @@ export default function Social() {
     }
   };
 
+  const [savingPerDay, setSavingPerDay] = useState(false);
+  const setPerDay = async (n) => {
+    if (n === options?.postsPerDay) return;
+    setSavingPerDay(true);
+    try {
+      const { data } = await socialAPI.settings({ postsPerDay: n });
+      setOptions((o) => ({ ...o, postsPerDay: data.postsPerDay, slots: data.slots }));
+      toast.success(`${data.postsPerDay} posts a day — new slots are drawn over the next hour`);
+      load({ quiet: true });
+    } catch (e) {
+      toast.error(err(e));
+    } finally {
+      setSavingPerDay(false);
+    }
+  };
+
   const toReview = upcoming.items.filter((i) => i.status === 'draft').length + upcoming.oneOffs.length;
   const activeTab = (k) => (tab === k ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.06)' } : undefined);
 
   return (
     <div>
       <PageHeader
-        description="Instagram and Facebook posts made from the real app screens on the landing page, four a day. Each is ready to review about a day ahead; anything you don't touch goes out as drafted."
+        description="Instagram and Facebook posts made from the real app screens on the landing page, 5 to 8 a day. Each is ready to review about a day ahead; anything you don't touch goes out as drafted."
         actions={(
           <>
             <button className="btn-outline px-3 py-2 rounded-lg text-[13px] inline-flex items-center gap-1.5" onClick={() => load()} disabled={loading}><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh</button>
@@ -408,8 +424,28 @@ export default function Social() {
       />
 
       {options && (
+        <div className="glass-card px-4 py-3 mb-4 flex flex-wrap items-center gap-x-5 gap-y-3">
+          <div>
+            <p className="text-[12px] font-semibold text-[#101828]">Posts a day</p>
+            <p className="text-[11.5px] text-[#667085]">A mix of features, Reels, tips, fun posts, solutions and the blog. Never more than {options.maxPerDay} a day.</p>
+          </div>
+          <div className="inline-flex p-0.5 rounded-lg" style={{ background: '#F2F4F7', border: '1px solid #EAECF0' }}>
+            {Array.from({ length: (options.maxPerDay || 8) - (options.minPerDay || 5) + 1 }, (_, i) => (options.minPerDay || 5) + i).map((n) => (
+              <button key={n} type="button" disabled={savingPerDay} onClick={() => setPerDay(n)}
+                className="w-9 py-1 rounded-md text-[13px] font-semibold disabled:opacity-60"
+                style={options.postsPerDay === n ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.08)' } : { color: '#667085' }}>{n}</button>
+            ))}
+          </div>
+          <div className="ml-auto text-right">
+            <p className="text-[18px] leading-none font-semibold text-[#101828]">{options.postedToday ?? 0}<span className="text-[12px] font-medium text-[#98A2B3]"> / {options.maxPerDay} today</span></p>
+            <p className="text-[11px] text-[#667085] mt-1">{options.slots?.join(' · ')} Lagos</p>
+          </div>
+        </div>
+      )}
+
+      {options && (
         <div className="flex flex-wrap items-center gap-2 mb-5">
-          <Chip ok={options.enabled}>{options.enabled ? `Schedule on · ${options.slots.join(', ')} Lagos` : 'Schedule off (SOCIAL_DAILY_POSTS_ENABLED)'}</Chip>
+          <Chip ok={options.enabled}>{options.enabled ? 'Schedule on' : 'Schedule off (SOCIAL_DAILY_POSTS_ENABLED)'}</Chip>
           <Chip ok={options.instagramEnabled}>{options.instagramEnabled ? 'Instagram connected' : 'Instagram not connected'}</Chip>
           {options.facebookConfigured && <Chip ok>Facebook connected</Chip>}
           <Chip ok={options.renderer?.chrome && options.renderer?.ffmpeg}>{options.renderer?.chrome ? (options.renderer.ffmpeg ? 'Renderer ready' : 'No ffmpeg — pictures only') : 'Renderer: Chrome missing'}</Chip>
