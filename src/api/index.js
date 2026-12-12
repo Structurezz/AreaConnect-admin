@@ -289,6 +289,7 @@ export const socialAPI = {
   history:   (limit = 40)      => api.get('/social/history', { params: { limit } }),
   prepare:   (slotKey)         => api.post('/social/prepare', { slotKey }),
   create:    (data)            => api.post('/social/posts', data),
+  upload:    (form, onUploadProgress) => api.post('/social/posts/upload', form, { onUploadProgress, timeout: 10 * 60_000 }),
   get:       (id)              => api.get(`/social/posts/${id}`),
   image:     (id)              => api.get(`/social/posts/${id}/image`, { responseType: 'blob' }),
   video:     (id)              => api.get(`/social/posts/${id}/video`, { responseType: 'blob' }),
