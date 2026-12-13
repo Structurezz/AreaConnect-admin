@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ImageOff, AlertTriangle, Loader2, Film, CheckCircle2 } from 'lucide-react';
+import { ImageOff, AlertTriangle, Loader2, Film, CheckCircle2, Image as ImageIcon, BookOpen } from 'lucide-react';
 import { socialAPI } from '../../api';
 import Spinner from '../ui/Spinner';
 
@@ -7,7 +7,7 @@ import Spinner from '../ui/Spinner';
 // detail page (pages/SocialPost.jsx).
 
 export const FORMAT_LABEL = {
-  feature: 'Feature', steps: 'How it works', sector: 'Solution', pricing: 'Pricing',
+  feature: 'Feature', steps: 'How it works', journey: 'How it works', sector: 'Solution', pricing: 'Pricing',
   tip: 'Tip', fun: 'Fun', article: 'Blog article', upload: 'Your upload',
 };
 export const STATUS = {
@@ -18,6 +18,22 @@ export const STATUS = {
   failed:   { label: 'Failed',        tone: '#B42318', bg: '#FEF3F2', border: '#FECDCA', tint: ['#FFFBFA', '#FEE4E2'] },
   rejected: { label: 'Rejected',      tone: '#475467', bg: '#F2F4F7', border: '#E4E7EC', tint: ['#F9FAFB', '#EAECF0'] },
 };
+// What actually goes out: a picture, a Reel or a blog post.
+export const KIND = {
+  picture: { label: 'Picture', icon: ImageIcon, tone: '#175CD3', bg: '#EFF8FF', border: '#B2DDFF' },
+  reel:    { label: 'Reel',    icon: Film,      tone: '#C11574', bg: '#FDF2FA', border: '#FCCEEE' },
+  blog:    { label: 'Blog',    icon: BookOpen,  tone: '#067647', bg: '#ECFDF3', border: '#ABEFC6' },
+};
+export const kindOf = (p) => (p?.postAs === 'video' ? 'reel' : p?.format === 'article' ? 'blog' : 'picture');
+export function KindBadge({ kind, post, className = '' }) {
+  const k = KIND[kind || kindOf(post)];
+  const Icon = k.icon;
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold ${className}`} style={{ background: k.bg, color: k.tone, border: `1px solid ${k.border}` }}>
+      <Icon size={11} />{k.label}
+    </span>
+  );
+}
 export const SIZE_PX = { feed: [720, 900], square: [720, 720], story: [720, 1280] };
 export const errMsg = (e) => e?.response?.data?.message || e?.message || 'Something went wrong';
 export const when = (d) => (d ? new Date(d).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
@@ -67,9 +83,7 @@ export function PostImage({ post, className = '', rounded = 'rounded-lg', badge 
               : failed ? <ImageOff size={22} /> : post?._id ? <Spinner size={20} /> : <><ImageOff size={22} />Not drawn yet</>}
         </div>
       )}
-      {badge && post?.postAs === 'video' && (
-        <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-full bg-black/70 text-white text-[11px] font-semibold px-2 py-0.5"><Film size={11} /> Reel</span>
-      )}
+      {badge && post && <KindBadge post={post} className="absolute top-2 left-2 shadow-sm" />}
     </div>
   );
 }

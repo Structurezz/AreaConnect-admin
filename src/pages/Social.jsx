@@ -1,16 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  RefreshCw, Plus, Sparkles, Film, Facebook, Instagram, MessageCircle, Heart, Share2, Play, Check, Upload, Send,
+  RefreshCw, Plus, Sparkles, Facebook, Instagram, MessageCircle, Heart, Share2, Check, Upload, Send,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { socialAPI } from '../api';
 import PageHeader from '../components/ui/PageHeader';
 import Modal from '../components/ui/Modal';
 import Spinner from '../components/ui/Spinner';
-import { FORMAT_LABEL, errMsg as err, when, drawing, topicText, StatusBadge, PostImage, Chip } from '../components/social/shared';
+import { FORMAT_LABEL, errMsg as err, when, drawing, topicText, kindOf, StatusBadge, KindBadge, PostImage, Chip } from '../components/social/shared';
 
 const topicLabel = (p) => (topicText(p) ? ` · ${topicText(p)}` : '');
+// "3 Reels · 4 pictures · 1 blog post"
+const mixText = (kinds) => ['reel', 'picture', 'blog'].map((k) => {
+  const n = kinds.filter((x) => x === k).length;
+  const word = { reel: 'Reel', picture: 'picture', blog: 'blog post' }[k];
+  return n ? `${n} ${word}${n === 1 ? '' : 's'}` : null;
+}).filter(Boolean).join(' · ');
+// Schedule items grouped by Lagos day, in order.
+const byDay = (items) => {
+  const groups = new Map();
+  for (const i of items) {
+    const d = new Date(i.scheduledFor).toLocaleDateString('en-GB', { timeZone: 'Africa/Lagos', weekday: 'long', day: 'numeric', month: 'long' });
+    if (!groups.has(d)) groups.set(d, []);
+    groups.get(d).push(i);
+  }
+  return [...groups];
+};
 
 // Admin → Social posts: the schedule of upcoming drafts and the history.
 // Every picture and Reel is drawn by the landing ad studio on the real app
@@ -252,7 +268,6 @@ function PlatformIcons({ post }) {
     <span className="inline-flex items-center gap-1 text-[#667085]">
       {post.platforms?.includes('instagram') && <Instagram size={13} />}
       {post.platforms?.includes('facebook') && <Facebook size={13} />}
-      {post.postAs === 'video' && <Play size={13} />}
     </span>
   );
 }
@@ -294,7 +309,7 @@ function HistoryRow({ post, onOpen }) {
         <div className="flex flex-wrap items-center gap-2">
           <p className="text-[13px] font-semibold text-[#101828] capitalize">{FORMAT_LABEL[post.format] || post.format}{topicLabel(post)}</p>
           <StatusBadge status={post.status} />
-          {post.postAs === 'video' && <span className="badge inline-flex items-center gap-1"><Film size={11} /> Reel</span>}
+          <KindBadge post={post} />
         </div>
         <p className="text-[12px] text-[#667085] truncate">{when(post.postedAt || post.scheduledFor || post.createdAt)}{post.postedBy ? ` · by ${post.postedBy}` : ''}</p>
         {(post.error || post.instagram?.error) && <p className="text-[12px] text-[#B42318] truncate">{post.instagram?.error ? `Instagram: ${post.instagram.error}` : post.error}</p>}
@@ -427,7 +442,7 @@ export default function Social() {
         <div className="glass-card px-4 py-3 mb-4 flex flex-wrap items-center gap-x-5 gap-y-3">
           <div>
             <p className="text-[12px] font-semibold text-[#101828]">Posts a day</p>
-            <p className="text-[11.5px] text-[#667085]">A mix of features, Reels, tips, fun posts, solutions and the blog. Never more than {options.maxPerDay} a day.</p>
+            <p className="text-[11.5px] text-[#667085]">Every day mixes pictures, Reels and a blog post. Never more than {options.maxPerDay} a day.</p>
           </div>
           <div className="inline-flex p-0.5 rounded-lg" style={{ background: '#F2F4F7', border: '1px solid #EAECF0' }}>
             {Array.from({ length: (options.maxPerDay || 8) - (options.minPerDay || 5) + 1 }, (_, i) => (options.minPerDay || 5) + i).map((n) => (
@@ -438,8 +453,19 @@ export default function Social() {
           </div>
           <div className="ml-auto text-right">
             <p className="text-[18px] leading-none font-semibold text-[#101828]">{options.postedToday ?? 0}<span className="text-[12px] font-medium text-[#98A2B3]"> / {options.maxPerDay} today</span></p>
-            <p className="text-[11px] text-[#667085] mt-1">{options.slots?.join(' · ')} Lagos</p>
+            <p className="text-[11px] text-[#667085] mt-1">Lagos time</p>
           </div>
+          {!!options.plan?.length && (
+            <div className="w-full flex flex-wrap items-center gap-1.5 pt-2.5" style={{ borderTop: '1px solid #F2F4F7' }}>
+              <span className="text-[11.5px] font-medium text-[#475467] mr-1">Each day:</span>
+              {options.plan.map((p) => (
+                <span key={p.time} className="inline-flex items-center gap-1.5 text-[11.5px] text-[#475467]">
+                  <span className="tabular-nums">{p.time}</span><KindBadge kind={p.kind} />
+                </span>
+              ))}
+              <span className="ml-auto text-[11.5px] text-[#667085]">{mixText(options.plan.map((p) => p.kind))}</span>
+            </div>
+          )}
         </div>
       )}
 
@@ -482,11 +508,20 @@ export default function Social() {
             </>
           )}
           <p className="text-[12px] font-semibold uppercase tracking-wide text-[#667085] mb-2">Schedule</p>
-          {upcoming.items.length ? (
-            <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {upcoming.items.map((i) => <SlotCard key={i.slotKey} item={i} onOpen={openPost} onPrepare={prepare} preparing={preparing === i.slotKey} />)}
-            </div>
-          ) : <p className="text-[13px] text-[#667085]">No upcoming slots.</p>}
+          {upcoming.items.length ? byDay(upcoming.items).map(([day, items]) => {
+            const kinds = items.map(kindOf);
+            return (
+              <div key={day} className="mb-6">
+                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+                  <p className="text-[13px] font-semibold text-[#101828]">{day}</p>
+                  <p className="text-[12px] text-[#667085]">{mixText(kinds)}{!kinds.includes('reel') && <span className="text-[#B54708]"> · no Reel this day</span>}</p>
+                </div>
+                <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {items.map((i) => <SlotCard key={i.slotKey} item={i} onOpen={openPost} onPrepare={prepare} preparing={preparing === i.slotKey} />)}
+                </div>
+              </div>
+            );
+          }) : <p className="text-[13px] text-[#667085]">No upcoming slots.</p>}
           <p className="text-[12px] text-[#98A2B3] mt-3">Slots are drawn about a day ahead; “Draw it now” draws one early. Reels take a few minutes to record.</p>
         </>
       ) : (
