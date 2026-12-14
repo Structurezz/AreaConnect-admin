@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
+import { refreshAccessToken } from '../api/axios';
 import { useAuth } from './AuthContext';
 
 const SocketContext = createContext(null);
@@ -45,6 +46,11 @@ export const SocketProvider = ({ children }) => {
     });
 
     socket.on('disconnect', () => setConnected(false));
+    // Token ran out while reconnecting: get a fresh one and try again.
+    socket.on('connect_error', async (err) => {
+      if (!/auth|token|jwt|unauthor/i.test(err?.message || '')) return;
+      try { await refreshAccessToken(); socket.connect(); } catch { /* the API client signs out on a real 401 */ }
+    });
 
     return () => {
       socket.disconnect();
