@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
+import { nextPath } from '../../utils/nextPath';
 import { useAuth } from '../../context/AuthContext';
 import { Eye, EyeOff, AlertCircle, CheckCircle2 } from 'lucide-react';
 import toast from 'react-hot-toast';
@@ -62,6 +63,7 @@ export default function Login() {
   const [error, setError] = useState('');
   const { login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -70,7 +72,7 @@ export default function Login() {
     try {
       const user = await login(form.email, form.password);
       toast.success(`Welcome, ${user.name.split(' ')[0]}!`);
-      navigate('/dashboard');
+      navigate(nextPath(location.search), { replace: true });
     } catch (err) {
       setError(err.response?.data?.message || 'Invalid credentials');
     } finally {

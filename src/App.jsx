@@ -1,5 +1,6 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
+import { nextPath } from './utils/nextPath';
 import { SocketProvider } from './context/SocketContext';
 import { CallProvider } from './context/CallContext';
 import CallOverlay from './components/calls/CallOverlay';
@@ -31,11 +32,17 @@ import HostStudioResumePill from './components/HostStudioResumePill';
 import MarketplaceRevenue from './pages/MarketplaceRevenue';
 import Social from './pages/Social';
 import SocialPost from './pages/SocialPost';
+import AiTeam from './pages/AiTeam';
+import TeamCall from './pages/TeamCall';
 
 function RequireAdmin({ children }) {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) {
+    const here = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to={here === '/dashboard' ? '/login' : `/login?next=${encodeURIComponent(here)}`} replace />;
+  }
   if (user.role !== 'super_admin') {
     return (
       <div className="min-h-screen flex items-center justify-center text-center p-8" style={{ background: '#F8FAFC' }}>
@@ -51,11 +58,12 @@ function RequireAdmin({ children }) {
 
 function AppRoutes() {
   const { user, loading } = useAuth();
+  const location = useLocation();
   if (loading) return <LoadingScreen />;
 
   return (
     <Routes>
-      <Route path="/login" element={user?.role === 'super_admin' ? <Navigate to="/dashboard" replace /> : <Login redirectTo="/dashboard" allowedRole="super_admin" />} />
+      <Route path="/login" element={user?.role === 'super_admin' ? <Navigate to={nextPath(location.search)} replace /> : <Login redirectTo="/dashboard" allowedRole="super_admin" />} />
       <Route path="/register" element={user?.role === 'super_admin' ? <Navigate to="/dashboard" replace /> : <Register />} />
       <Route path="/dashboard" element={<RequireAdmin><AdminDashboard /></RequireAdmin>} />
       <Route path="/estates" element={<RequireAdmin><AdminEstates /></RequireAdmin>} />
@@ -80,6 +88,8 @@ function AppRoutes() {
       <Route path="/visitor-insights" element={<RequireAdmin><Visitors /></RequireAdmin>} />
       <Route path="/withdrawals" element={<Navigate to="/finance?tab=payouts" replace />} />
       <Route path="/marketplace" element={<RequireAdmin><MarketplaceRevenue /></RequireAdmin>} />
+      <Route path="/team" element={<RequireAdmin><AiTeam /></RequireAdmin>} />
+      <Route path="/team/call" element={<RequireAdmin><TeamCall /></RequireAdmin>} />
       <Route path="/social" element={<RequireAdmin><Social /></RequireAdmin>} />
       <Route path="/social/:id" element={<RequireAdmin><SocialPost /></RequireAdmin>} />
       <Route path="/calls" element={<RequireAdmin><Calls /></RequireAdmin>} />

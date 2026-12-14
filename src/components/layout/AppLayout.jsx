@@ -9,6 +9,7 @@ const PAGES = NAV.flatMap(({ section, links }) => links.map((l) => ({ ...l, sect
 const EXTRA_TITLES = [
   [/^\/estates\/new/, 'Sites', 'Onboarding wizard'],
   [/^\/estates\/[^/]+/, 'Sites', 'Site details'],
+  [/^\/team\/call/, 'Growth', 'Standup call'],
   [/^\/campaigns\/new/, 'Growth', 'New campaign'],
   [/^\/campaigns\/[^/]+/, 'Growth', 'Campaign'],
 ];

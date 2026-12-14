@@ -292,6 +292,37 @@ export const creditAdminAPI = {
 };
 
 // Social posts (Facebook / Instagram) — drafts, review queue, history
+export const aiTeamAPI = {
+  overview:  ()                 => api.get('/ai-team/overview'),
+  activity:  (params = {})      => api.get('/ai-team/activity', { params }),
+  tasks:     (params = {})      => api.get('/ai-team/tasks', { params }),
+  task:      (id)               => api.get(`/ai-team/tasks/${id}`),
+  editTask:  (id, data)         => api.patch(`/ai-team/tasks/${id}`, data),
+  approve:   (id)               => api.post(`/ai-team/tasks/${id}/approve`),
+  reject:    (id)               => api.post(`/ai-team/tasks/${id}/reject`),
+  run:       (agent, job, input) => api.post('/ai-team/run', { agent, job, input }),
+  instruct:  (data)             => api.post('/ai-team/instruct', data),
+  reports:   (params = {})      => api.get('/ai-team/reports', { params }),
+  meeting:   (kind)             => api.post(`/ai-team/meetings/${kind}`),
+  settings:  (data)             => api.patch('/ai-team/settings', data),
+  emails:    (params = {})      => api.get('/ai-team/emails', { params }),
+  emailPreview: (task, key)     => api.get('/ai-team/emails/preview', { params: { task, key } }),
+  department: (key)             => api.get(`/ai-team/departments/${key}`),
+  subCreate: (data)             => api.post('/ai-team/subagents', data),
+  subUpdate: (id, data)         => api.patch(`/ai-team/subagents/${id}`, data),
+  subDelete: (id)               => api.delete(`/ai-team/subagents/${id}`),
+  subRun:    (id)               => api.post(`/ai-team/subagents/${id}/run`),
+  memory:    ()                 => api.get('/ai-team/memory'),
+  remember:  (text, agent)      => api.post('/ai-team/memory', { text, agent }),
+  forget:    (index)            => api.delete(`/ai-team/memory/${index}`),
+  calls:     ()                 => api.get('/ai-team/calls'),
+  call:      (id)               => api.get(`/ai-team/calls/${id}`),
+  joinCall:  (fresh = false)    => api.post('/ai-team/calls', { fresh }, { timeout: 90_000 }),
+  callSay:   (id, text, to)     => api.post(`/ai-team/calls/${id}/say`, { text, to }, { timeout: 150_000 }),
+  callAction: (id, pid, start)  => api.post(`/ai-team/calls/${id}/proposals/${pid}`, { start }),
+  endCall:   (id)               => api.post(`/ai-team/calls/${id}/end`, {}, { timeout: 90_000 }),
+};
+
 export const socialAPI = {
   options:   ()                => api.get('/social/options'),
   upcoming:  (days = 3)        => api.get('/social/upcoming', { params: { days } }),
