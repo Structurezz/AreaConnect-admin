@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Play, Pause, RefreshCw, Send, Check, X, Sunrise, Users, Zap, Activity, Inbox, ListChecks, FileText,
-  TrendingUp, TrendingDown, Eye, UserPlus, CalendarCheck, Mail, Share2, ChevronDown, Bot, Phone, ShieldCheck,
+  TrendingUp, TrendingDown, Eye, UserPlus, CalendarCheck, Mail, Share2, ChevronDown, Bot, Phone, ShieldCheck, MessageCircle, ExternalLink,
 } from 'lucide-react';
 import { EmailsTab, EmailPreview, TaskDetail, Department, usePaged, Pager, SectionTitle } from '../components/aiTeam/Details';
 import Office from '../components/aiTeam/Office';
@@ -323,6 +323,71 @@ function Approval({ task, agent, onDone, agents }) {
   );
 }
 
+// ── Comments ────────────────────────────────────────────────────────
+function CommentRow({ c, onChanged }) {
+  const [text, setText] = useState(c.reply || '');
+  const [busy, setBusy] = useState('');
+  const act = async (kind) => {
+    setBusy(kind);
+    try {
+      const { data } = await (kind === 'send' ? aiTeamAPI.replyComment(c._id, text) : aiTeamAPI.skipComment(c._id));
+      toast.success(kind === 'send' ? 'Reply posted' : 'Skipped');
+      onChanged(data.comment);
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(''); }
+  };
+  const tone = { replied: ['Answered', '#067647', '#ECFDF3'], waiting: ['Needs you', '#B54708', '#FFFAEB'], skipped: ['Skipped', '#475467', '#F2F4F7'], failed: ['Failed', '#B42318', '#FEF3F2'] }[c.status] || ['', '#475467', '#F2F4F7'];
+  return (
+    <div className="px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold text-white" style={{ background: c.platform === 'instagram' ? '#E1306C' : '#1877F2' }}>{c.platform === 'instagram' ? 'Instagram' : 'Facebook'}</span>
+        <span className="text-[13px] font-semibold text-[#101828]">{c.from}</span>
+        {c.lead && <Pill tone="#6941C6" bg="#F4F3FF">Possible lead</Pill>}
+        <Pill tone={tone[1]} bg={tone[2]}>{tone[0]}</Pill>
+        <span className="text-[11.5px] text-[#98A2B3] ml-auto">{ago(c.at || c.createdAt)}</span>
+        {c.postUrl && <a href={c.postUrl} target="_blank" rel="noreferrer" className="text-[#98A2B3] hover:text-[#101828]" title="Open the post"><ExternalLink size={13} /></a>}
+      </div>
+      <p className="mt-1 text-[13px] text-[#344054] break-words">“{c.text}”</p>
+      {c.status === 'replied' && <p className="mt-1.5 text-[12.5px] text-[#475467] pl-3" style={{ borderLeft: '2px solid #ec4899' }}><b className="text-[#ec4899]">{c.repliedBy === 'ada' ? 'Ada' : 'You'}:</b> {c.reply}</p>}
+      {['waiting', 'failed'].includes(c.status) && (
+        <div className="mt-2 space-y-2">
+          {c.why && <p className="text-[11.5px] text-[#B54708]">{c.why}</p>}
+          <textarea className="input-field text-[12.5px]" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a reply…" />
+          <div className="flex justify-end gap-2">
+            <button className="btn-ghost px-2.5 py-1 rounded-lg text-[12px] disabled:opacity-50" disabled={!!busy} onClick={() => act('skip')}>{busy === 'skip' ? <Spinner size={12} /> : 'Skip'}</button>
+            <button className="btn-primary px-3 py-1 rounded-lg text-[12px] inline-flex items-center gap-1 disabled:opacity-50" disabled={!!busy || !text.trim()} onClick={() => act('send')}>{busy === 'send' ? <Spinner size={12} /> : <Send size={12} />} Post reply</button>
+          </div>
+        </div>
+      )}
+      {c.status === 'skipped' && c.why && <p className="mt-1 text-[11.5px] text-[#98A2B3]">{c.why}</p>}
+    </div>
+  );
+}
+
+function CommentsTab() {
+  const [status, setStatus] = useState('waiting');
+  const [data, setData] = useState(null);
+  const load = useCallback(() => aiTeamAPI.comments(status ? { status } : {}).then(({ data: d }) => setData(d)).catch((e) => toast.error(errMsg(e))), [status]);
+  useEffect(() => { load(); }, [load]);
+  const paged = usePaged(data?.items || [], 15);
+  const n = (k) => data?.counts?.[k] || 0;
+  return (
+    <div>
+      <div className="flex flex-wrap gap-1.5 mb-3">
+        {[['waiting', 'Needs you'], ['replied', 'Answered by Ada or you'], ['skipped', 'Skipped'], ['failed', 'Failed'], ['', 'All']].map(([k, l]) => (
+          <button key={k || 'all'} onClick={() => setStatus(k)} className="rounded-full px-3 py-1 text-[12px] font-medium"
+            style={status === k ? { background: '#101828', color: '#fff' } : { background: '#fff', color: '#475467', border: '1px solid #EAECF0' }}>{l}{k ? ` · ${n(k)}` : ''}</button>
+        ))}
+      </div>
+      <div className="glass-card divide-y divide-[#F2F4F7]">
+        {!data ? <div className="flex justify-center py-8"><Spinner size={18} /></div>
+          : paged.rows.length ? paged.rows.map((c) => <CommentRow key={c._id} c={c} onChanged={(x) => setData((d) => ({ ...d, items: d.items.map((y) => (y._id === x._id ? x : y)) }))} />)
+            : <p className="px-4 py-10 text-center text-[13px] text-[#667085]">{status === 'waiting' ? 'Nothing waiting. Ada answers comments every 20 minutes and only leaves touchy ones for you.' : 'No comments here yet.'}</p>}
+      </div>
+      <Pager paged={paged} label="comments" />
+    </div>
+  );
+}
+
 // ── Team memory ─────────────────────────────────────────────────────
 function Memory({ agents }) {
   const [items, setItems] = useState(null);
@@ -600,6 +665,7 @@ export default function AiTeam() {
           <button className="tab inline-flex items-center gap-1.5" style={tabStyle('feed')} onClick={() => setTab('feed')}><Activity size={13} /> Live feed</button>
           <button className="tab inline-flex items-center gap-1.5" style={tabStyle('approvals')} onClick={() => setTab('approvals')}><Inbox size={13} /> Needs your OK{approvals.length ? ` · ${approvals.length}` : ''}</button>
           <button className="tab inline-flex items-center gap-1.5" style={tabStyle('emails')} onClick={() => setTab('emails')}><Mail size={13} /> Emails</button>
+          <button className="tab inline-flex items-center gap-1.5" style={tabStyle('comments')} onClick={() => setTab('comments')}><MessageCircle size={13} /> Comments</button>
           <button className="tab inline-flex items-center gap-1.5" style={tabStyle('tasks')} onClick={() => setTab('tasks')}><ListChecks size={13} /> Tasks</button>
           <button className="tab inline-flex items-center gap-1.5" style={tabStyle('reports')} onClick={() => setTab('reports')}><FileText size={13} /> Reports &amp; standups</button>
         </div>
@@ -608,6 +674,7 @@ export default function AiTeam() {
 
       {tab === 'feed' && <Feed items={feed} agents={agents} filter={filter} setFilter={setFilter} onTask={setTaskOpen} />}
       {tab === 'emails' && <EmailsTab agents={agents} onGoApprove={() => setTab('approvals')} />}
+      {tab === 'comments' && <CommentsTab />}
       {dept && agentOf[dept] && (
         <Department agent={agentOf[dept]} version={version} onClose={() => setDept(null)} onTask={setTaskOpen}
           onRun={async (a, j) => { await aiTeamAPI.run(a.key, j.key); toast.success(`${a.name} is on it: ${j.title}`); load(); }}
