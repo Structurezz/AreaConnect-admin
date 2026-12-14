@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Mic, MicOff, PhoneOff, Phone, Volume2, VolumeX, Send, Check, X, SkipForward, ArrowLeft, ListChecks, MessageSquare, Users, ChevronRight,
+  Mic, MicOff, PhoneOff, Phone, Volume2, VolumeX, Send, Check, X, SkipForward, ArrowLeft, ListChecks, MessageSquare, Users, ChevronRight, Swords, Gavel,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { aiTeamAPI } from '../api';
 import Spinner from '../components/ui/Spinner';
 import { useNow, elapsed } from '../components/aiTeam/Pipeline';
+import { canRecord, startRecording } from '../utils/recorder';
 
-// Admin → AI team → Standup call: a call with the whole team on deck. The
+// Admin → AI team → Standup call: a call with the whole team on deck (or
+// just the agents you pick: one for a one-to-one). "Debate it" makes them
+// argue a question out and land on a decision with an owner. The
 // team opens with its round (Bayo chairs, Funmi says what she caught), then
 // you talk (microphone) or type, to everyone or to one agent (tap their
 // tile), and they answer out loud. What they offer to do lands under
@@ -16,7 +19,7 @@ import { useNow, elapsed } from '../components/aiTeam/Pipeline';
 
 const errMsg = (e) => e?.response?.data?.message || e?.message || 'Something went wrong';
 const YOU = { key: 'you', name: 'You', role: 'Founder', color: '#334155' };
-const SR = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
+const CAN_MIC = canRecord();
 const CAN_SPEAK = typeof window !== 'undefined' && 'speechSynthesis' in window;
 const PITCH = [1, 0.88, 1.12, 0.96, 1.2, 1.05, 0.92];
 const RATE = [1.04, 1, 1.06, 0.98, 1.08, 1.02, 1];
@@ -100,6 +103,8 @@ function Proposal({ p, who, onDecide, busy }) {
   );
 }
 
+const KIND = { challenge: ['challenges', '#B42318', '#FEE4E2'], rebuttal: ['hits back', '#B54708', '#FEF0C7'], decision: ['decision', '#067647', '#D1FADF'] };
+
 function Transcript({ lines, who, endRef }) {
   return (
     <div className="space-y-2.5">
@@ -109,8 +114,12 @@ function Transcript({ lines, who, endRef }) {
         return (
           <div key={i} className={`flex gap-2 ${me ? 'flex-row-reverse' : ''}`}>
             {!me && <Avatar a={a} size={24} />}
-            <div className={`rounded-2xl px-3 py-2 text-[12.5px] max-w-[85%] ${me ? 'rounded-tr-sm bg-[#101828] text-white' : 'rounded-tl-sm text-[#344054]'}`} style={me ? undefined : { background: `${a.color}10`, border: `1px solid ${a.color}2e` }}>
-              {!me && <span className="block text-[11px] font-semibold" style={{ color: a.color }}>{a.name}</span>}
+            <div className={`rounded-2xl px-3 py-2 text-[12.5px] max-w-[85%] ${me ? 'rounded-tr-sm bg-[#101828] text-white' : 'rounded-tl-sm text-[#344054]'}`} style={me ? undefined : l.kind === 'decision' ? { background: '#ECFDF3', border: '1.5px solid #12B76A' } : { background: `${a.color}10`, border: `1px solid ${a.color}2e` }}>
+              {!me && (
+                <span className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: a.color }}>{a.name}
+                  {KIND[l.kind] && <span className="rounded-full px-1.5 py-px text-[9.5px] font-bold uppercase tracking-wide inline-flex items-center gap-0.5" style={{ color: KIND[l.kind][1], background: KIND[l.kind][2] }}>{l.kind === 'decision' && <Gavel size={9} />}{KIND[l.kind][0]}</span>}
+                </span>
+              )}
               {me && l.to && l.to !== 'team' && <span className="block text-[10.5px] text-white/60">to {who(l.to).name}</span>}
               {l.text}
               {!!l.checked?.length && <span className="block mt-1 text-[10.5px] text-[#98A2B3]">Checked: {l.checked.join(' · ')}</span>}
@@ -125,6 +134,9 @@ function Transcript({ lines, who, endRef }) {
 
 export default function TeamCall() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const [picked, setPicked] = useState(() => (params.get('with') ? params.get('with').split(',').filter(Boolean) : null)); // null = everyone
+  const [decisions, setDecisions] = useState([]);
   const [agents, setAgents] = useState([]);
   const [past, setPast] = useState([]);
   const [review, setReview] = useState(null);
@@ -138,7 +150,6 @@ export default function TeamCall() {
   const [to, setTo] = useState('team');
   const [draft, setDraft] = useState('');
   const [listening, setListening] = useState(false);
-  const [interim, setInterim] = useState('');
   const [voiceOn, setVoiceOn] = useState(CAN_SPEAK);
   const [panel, setPanel] = useState('transcript');
   const [deciding, setDeciding] = useState('');
@@ -160,7 +171,7 @@ export default function TeamCall() {
   useEffect(() => {
     aiTeamAPI.overview().then(({ data }) => setAgents(data.agents)).catch((e) => toast.error(errMsg(e)));
     aiTeamAPI.calls().then(({ data }) => setPast(data.items)).catch(() => {});
-    return () => { CAN_SPEAK && window.speechSynthesis.cancel(); mic.current.on = false; mic.current.cancelled = true; recRef.current?.abort?.(); };
+    return () => { CAN_SPEAK && window.speechSynthesis.cancel(); recRef.current?.cancel?.(); recRef.current = null; };
   }, []);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [shown.length, thinking]);
 
@@ -203,11 +214,12 @@ export default function TeamCall() {
   };
 
   // ── Call ────────────────────────────────────────────────────────────
-  const join = async (fresh = false) => {
+  const join = async (fresh = false, members = picked) => {
     setJoining(true); setReview(null);
     try {
-      const { data } = await aiTeamAPI.joinCall(fresh);
-      setCall(data.call); setProposals(data.call.proposals || []); setShown([]);
+      const { data } = await aiTeamAPI.joinCall(fresh, members?.length ? members : undefined);
+      setCall(data.call); setProposals(data.call.proposals || []); setDecisions(data.call.decisions || []); setShown([]);
+      setAutoRun(Boolean(data.call.chair) && data.call.agenda?.some((x) => !x.done));
       if (data.rejoined) { setShown(data.call.transcript); toast('Rejoined the call in progress'); } else enqueue(data.call.transcript);
     } catch (e) { toast.error(errMsg(e)); } finally { setJoining(false); }
   };
@@ -228,64 +240,61 @@ export default function TeamCall() {
   };
   const sendRef = useRef(send); sendRef.current = send;
 
-  // The mic stays open until you tap it again (or press space): the browser
-  // ends a recognition session at every pause, after silence or a network
-  // blip, so each end quietly starts a new one and keeps what you've said.
-  const mic = useRef({ on: false, cancelled: false, text: '', session: '', live: '', lang: 'en-NG', restarts: 0, fails: 0 });
-  const finishMic = () => {
-    const L = mic.current;
-    const said = L.text.trim();
-    setListening(false); setInterim('');
-    L.text = '';
-    if (said && !L.cancelled) sendRef.current(said);
-    L.cancelled = false;
-  };
-  const startRec = () => {
-    const L = mic.current;
-    const rec = new SR();
-    rec.lang = L.lang; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
-    rec.onresult = (e) => {
-      let finals = '', live = '';
-      for (let i = 0; i < e.results.length; i++) {
-        const t = e.results[i][0].transcript;
-        if (e.results[i].isFinal) finals += `${t} `; else live += t;
-      }
-      L.session = finals; L.live = live; L.fails = 0;
-      setInterim(`${L.text}${finals}${live}`.trim());
-    };
-    rec.onerror = (e) => {
-      if (e.error === 'language-not-supported' && L.lang !== 'en-GB') { L.lang = 'en-GB'; return; }
-      if (['not-allowed', 'service-not-allowed'].includes(e.error)) { L.on = false; L.cancelled = true; toast.error('Allow the microphone for this site to talk (the icon in the address bar)'); return; }
-      if (e.error === 'audio-capture') { L.on = false; L.cancelled = true; toast.error('No microphone found'); return; }
-      if (e.error === 'network' && ++L.fails > 3) { L.on = false; toast.error('Voice recognition lost its connection. Type instead, or try again.'); }
-      // no-speech / aborted / a one-off network blip: keep listening
-    };
-    rec.onend = () => {
-      // Whatever this session heard joins what came before.
-      L.text += L.session || (L.live ? `${L.live} ` : '');
-      L.session = ''; L.live = '';
-      if (L.on && L.restarts++ < 60) {
-        setTimeout(() => {
-          if (!mic.current.on) { finishMic(); return; }
-          try { startRec(); } catch { L.on = false; finishMic(); }
-        }, 150);
-        return;
-      }
-      L.on = false;
-      finishMic();
-    };
-    rec.start();
-    recRef.current = rec;
-  };
-  const toggleMic = () => {
-    if (!SR) { toast('Voice needs Chrome, Edge or Safari. You can type instead.'); return; }
-    const L = mic.current;
-    if (L.on || listening) { L.on = false; recRef.current?.stop(); return; } // ends → sends what you said
+  // The agents argue it out and land on a decision.
+  const debate = async (raw) => {
+    const topic = String(raw || '').trim();
+    if (thinking || !call || call.status !== 'live') return;
     skip();
-    Object.assign(L, { on: true, cancelled: false, text: '', session: '', live: '', restarts: 0, fails: 0 });
-    try { startRec(); setListening(true); } catch (e) { L.on = false; toast.error(errMsg(e)); }
+    setShown((s) => [...s, { agent: 'you', to: 'team', text: `⚔️ Debate it: ${topic || 'the fastest way to our next paying estates'}` }]);
+    setDraft('');
+    setThinking(true);
+    try {
+      const { data } = await aiTeamAPI.callDebate(call._id, topic);
+      setCall((c) => ({ ...c, members: data.call.members }));
+      setProposals(data.call.proposals || []);
+      setDecisions(data.call.decisions || []);
+      enqueue(data.lines);
+      if (data.decision) toast.success(`Decision: ${data.decision.summary}`, { duration: 6000 });
+    } catch (e) { toast.error(errMsg(e)); } finally { setThinking(false); }
   };
-  const cancelMic = () => { const L = mic.current; L.cancelled = true; L.on = false; recRef.current?.abort(); };
+
+  // The mic records until you tap it again (or press space), then the
+  // server transcribes it. Works in every browser; nothing stops it early.
+  const [level, setLevel] = useState(0);
+  const [transcribing, setTranscribing] = useState(false);
+  const toggleMic = async () => {
+    if (!CAN_MIC) { toast('This browser can\'t use the microphone here. You can type instead.'); return; }
+    if (recRef.current) {
+      const rec = recRef.current;
+      recRef.current = null;
+      setListening(false); setLevel(0);
+      const { blob, seconds, silent } = rec.stop();
+      if (seconds < 0.6 || silent) { toast(silent ? 'I didn\'t hear anything. Check the mic is on and not muted.' : 'That was too short. Hold on a little longer.'); return; }
+      setTranscribing(true);
+      try {
+        const { data } = await aiTeamAPI.transcribe(blob);
+        if (!data.text) { toast('I couldn\'t make that out. Try again a bit closer to the mic.'); return; }
+        sendRef.current(data.text);
+      } catch (e) { toast.error(errMsg(e)); } finally { setTranscribing(false); }
+      return;
+    }
+    skip();
+    try {
+      recRef.current = await startRecording({ onLevel: setLevel });
+      setListening(true);
+    } catch (e) {
+      recRef.current = null;
+      toast.error(e?.name === 'NotAllowedError' ? 'Allow the microphone for this site (the icon in the address bar), then try again' : e?.name === 'NotFoundError' ? 'No microphone found' : `Microphone: ${e?.message || e}`);
+    }
+  };
+  const cancelMic = () => { recRef.current?.cancel(); recRef.current = null; setListening(false); setLevel(0); };
+  // A long monologue is still sent: stop after 2 minutes.
+  useEffect(() => {
+    if (!listening) return undefined;
+    const t = setTimeout(() => { if (recRef.current) toggleMic(); }, 120_000);
+    return () => clearTimeout(t);
+  });
+
 
   // Space bar talks, like a walkie-talkie (when not typing).
   useEffect(() => {
@@ -302,24 +311,64 @@ export default function TeamCall() {
     setDeciding(p._id);
     try { const { data } = await aiTeamAPI.callAction(call._id, p._id, start); setProposals(data.call.proposals); if (start) toast.success(`${who(p.agent).name} is on it`); } catch (e) { toast.error(errMsg(e)); } finally { setDeciding(''); }
   };
-  const end = async () => {
+  // quiet: the chair already closed the meeting out loud.
+  const end = async (quiet = false) => {
     const known = shown.length + queue.current.length; // everything said so far
-    setEnding(true); mic.current.on = false; mic.current.cancelled = true; recRef.current?.abort?.(); skip();
+    setEnding(true); setAutoRun(false); cancelMic();
+    if (!quiet) skip();
     try {
-      const { data } = await aiTeamAPI.endCall(call._id);
+      const { data } = await aiTeamAPI.endCall(call._id, quiet);
       setProposals(data.call.proposals);
-      enqueue(data.call.transcript.slice(known)); // Bayo's wrap-up
+      if (!quiet) enqueue(data.call.transcript.slice(known)); // the wrap-up
       setCall(data.call);
       aiTeamAPI.calls().then(({ data: d }) => setPast(d.items)).catch(() => {});
     } catch (e) { toast.error(errMsg(e)); } finally { setEnding(false); }
   };
+  // ── The chair runs the meeting ──────────────────────────────────────
+  // When everyone has finished speaking (and you're not talking), the chair
+  // takes the meeting on to the next part. Talk or type any time to cut in.
+  const [autoRun, setAutoRun] = useState(false);
+  const [nextBusy, setNextBusy] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const fails = useRef(0);
+  const runNext = async () => {
+    setNextBusy(true);
+    try {
+      const { data } = await aiTeamAPI.callNext(call._id);
+      setCall((c) => ({ ...c, agenda: data.call.agenda }));
+      setProposals(data.call.proposals || []);
+      setDecisions(data.call.decisions || []);
+      if (data.lines?.length) { fails.current = 0; enqueue(data.lines); } else if (++fails.current >= 3) { setAutoRun(false); toast('The meeting paused. Press “Let Bayo run it” to carry on.'); }
+      if (data.started) toast.success(`${who(call.chair || 'bayo').name} put ${data.started} task${data.started === 1 ? '' : 's'} to work`);
+      if (data.done) { setAutoRun(false); setClosing(true); }
+    } catch (e) {
+      if (++fails.current >= 3) { setAutoRun(false); toast.error(errMsg(e)); }
+    } finally { setNextBusy(false); }
+  };
+  const idle = call?.status === 'live' && !speaking && !thinking && !listening && !transcribing && !nextBusy && !ending && queue.current.length === 0 && !playing.current;
+  useEffect(() => {
+    if (!idle) return undefined;
+    if (closing) { setClosing(false); end(true); return undefined; }
+    if (!autoRun) return undefined;
+    const t = setTimeout(runNext, fails.current ? 4000 : 700);
+    return () => clearTimeout(t);
+  }, [idle, autoRun, closing]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const openPast = async (id) => {
     try { setReview((await aiTeamAPI.call(id)).data.call); } catch (e) { toast.error(errMsg(e)); }
   };
 
   const waiting = proposals.filter((p) => p.status === 'proposed').length;
   const live = call?.status === 'live';
-  const thinkers = useMemo(() => (thinking ? (to === 'team' ? agents.map((a) => a.key) : [to]) : []), [thinking, to, agents]);
+  const crew = call?.members?.length ? agents.filter((a) => call.members.includes(a.key)) : agents;
+  const thinkers = thinking ? (to === 'team' ? crew.map((a) => a.key) : [to]) : [];
+  const title = !call ? '' : crew.length === agents.length ? 'War room · the whole team' : crew.length === 1 ? `One-to-one with ${crew[0].name}` : `Meeting · ${crew.map((a) => a.name).join(', ')}`;
+  const chosen = picked?.length ? agents.filter((a) => picked.includes(a.key)) : agents;
+  const togglePick = (k) => setPicked((p) => {
+    const cur = p?.length ? p : agents.map((a) => a.key);
+    const next = cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k];
+    return next.length === agents.length ? null : next.length ? next : [k];
+  });
 
   // ── Lobby ───────────────────────────────────────────────────────────
   if (!call) {
@@ -328,16 +377,32 @@ export default function TeamCall() {
         <style>{CSS}</style>
         <Link to="/team" className="inline-flex items-center gap-1 text-[12.5px] text-[#667085] hover:text-[#101828] mb-4"><ArrowLeft size={14} /> AI team</Link>
         <div className="rounded-2xl p-6 sm:p-8 text-center text-white" style={{ background: 'radial-gradient(circle at 50% 0%, #1e293b, #0b1220 70%)' }}>
-          <div className="flex justify-center -space-x-3 mb-5">
-            {agents.map((a) => <span key={a.key} className="rounded-full ring-4 ring-[#0b1220]"><Avatar a={a} size={52} /></span>)}
+          <h1 className="text-[22px] font-semibold">Call the team</h1>
+          <p className="mt-1.5 text-[13.5px] text-white/70 max-w-lg mx-auto">Everyone, a few of them, or one-to-one. They give you their round and argue out the best move, then ask anything: out loud with the mic (or the space bar) or by typing. Hit <b className="text-white">Debate it</b> any time to make them fight a question out and land on a decision.</p>
+          <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/45">Who's on the call · tap to choose</p>
+          <div className="mt-3 flex flex-wrap justify-center gap-3">
+            {agents.map((a) => {
+              const on = chosen.some((x) => x.key === a.key);
+              return (
+                <button key={a.key} onClick={() => togglePick(a.key)} className="flex flex-col items-center gap-1.5 w-[72px] transition" style={{ opacity: on ? 1 : 0.38 }}>
+                  <span className="relative rounded-full" style={{ boxShadow: on ? `0 0 0 3px #0b1220, 0 0 0 5px ${a.color}` : 'none' }}>
+                    <Avatar a={a} size={52} />
+                    {on && <span className="absolute -right-0.5 -bottom-0.5 w-5 h-5 rounded-full bg-[#12B76A] border-2 border-[#0b1220] flex items-center justify-center"><Check size={11} /></span>}
+                  </span>
+                  <span className="text-[12px] font-semibold leading-tight">{a.name}</span>
+                  <span className="text-[10px] text-white/50 leading-tight -mt-1">{a.role}</span>
+                </button>
+              );
+            })}
           </div>
-          <h1 className="text-[22px] font-semibold">Standup call</h1>
-          <p className="mt-1.5 text-[13.5px] text-white/70 max-w-lg mx-auto">The whole team on one call. They give you their round, then ask anything: out loud with the mic (or the space bar) or by typing. Tap someone's tile to ask them directly.</p>
-          <button className="mt-6 inline-flex items-center gap-2 rounded-full px-6 py-3 text-[14px] font-semibold disabled:opacity-60" style={{ background: '#12B76A' }} disabled={joining || !agents.length} onClick={() => join(false)}>
-            {joining ? <><Phone size={16} className="call-dial" /> Calling the team…</> : <><Phone size={16} /> Join the call</>}
+          <div className="mt-3 flex justify-center gap-3 text-[12px]">
+            <button className="text-white/60 hover:text-white underline-offset-2 hover:underline" onClick={() => setPicked(null)}>Everyone</button>
+          </div>
+          <button className="mt-5 inline-flex items-center gap-2 rounded-full px-6 py-3 text-[14px] font-semibold disabled:opacity-60" style={{ background: '#12B76A' }} disabled={joining || !agents.length} onClick={() => join(false)}>
+            {joining ? <><Phone size={16} className="call-dial" /> Calling…</> : <><Phone size={16} /> {chosen.length === agents.length ? 'Call the whole team' : chosen.length === 1 ? `Call ${chosen[0].name}` : `Call ${chosen.map((a) => a.name).join(', ')}`}</>}
           </button>
-          {joining && <p className="mt-3 text-[12px] text-white/60">Everyone's reading the numbers and the last 24 hours. This takes a few seconds.</p>}
-          {!SR && <p className="mt-3 text-[11.5px] text-white/50">This browser can't hear you, so you'll type. Chrome, Edge and Safari can do voice.</p>}
+          {joining && <p className="mt-3 text-[12px] text-white/60">{chosen.length === 1 ? `${chosen[0].name} is` : 'They\'re'} reading the numbers and the last 24 hours. A few seconds.</p>}
+          {!CAN_MIC && <p className="mt-3 text-[11.5px] text-white/50">This browser can't use the microphone here, so you'll type.</p>}
         </div>
 
         <div className="mt-6">
@@ -387,19 +452,25 @@ export default function TeamCall() {
             <div className="flex items-center gap-2 min-w-0">
               {live ? <span className="inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10.5px] font-bold text-white" style={{ background: '#D92D20' }}><span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />LIVE</span>
                 : <span className="rounded-full px-2 py-0.5 text-[10.5px] font-bold text-white/80 bg-white/10">ENDED</span>}
-              <span className="text-[13px] font-semibold text-white truncate">Standup call</span>
+              <span className="text-[13px] font-semibold text-white truncate">{title}</span>
               <span className="text-[12px] text-white/50 tabular-nums">{elapsed(call.createdAt, live ? now : new Date(call.endedAt || now))}</span>
             </div>
             <div className="flex items-center gap-1.5">
+              {live && call.chair && (
+                <button onClick={() => setAutoRun((v) => !v)} title={autoRun ? 'Pause: the chair waits for you' : 'Let the chair run the meeting'}
+                  className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold inline-flex items-center gap-1.5 text-white" style={{ background: autoRun ? 'rgba(18,183,106,.22)' : 'rgba(255,255,255,.1)', border: `1px solid ${autoRun ? '#12B76A' : 'rgba(255,255,255,.2)'}` }}>
+                  {autoRun ? <><span className="w-1.5 h-1.5 rounded-full bg-[#12B76A] animate-pulse" />{who(call.chair).name} is running it · Pause</> : <><Users size={12} />Let {who(call.chair).name} run it</>}
+                </button>
+              )}
               {(speaking || queue.current.length > 0) && <button className="rounded-lg px-2 py-1 text-[11.5px] text-white/80 hover:bg-white/10 inline-flex items-center gap-1" onClick={skip} title="Skip to the end"><SkipForward size={13} /> Skip</button>}
               {CAN_SPEAK && <button className="rounded-lg p-1.5 text-white/80 hover:bg-white/10" onClick={() => { if (voiceOn) window.speechSynthesis.cancel(); setVoiceOn((v) => !v); }} title={voiceOn ? 'Mute the team' : 'Hear the team'}>{voiceOn ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>}
             </div>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-            {agents.map((a) => (
+          <div className={`grid gap-2.5 sm:gap-3 ${crew.length === 1 ? 'grid-cols-1 max-w-md w-full mx-auto' : crew.length === 2 || crew.length === 4 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'}`}>
+            {crew.map((a) => (
               <Tile key={a.key} a={a} speaking={speaking === a.key} thinking={thinkers.includes(a.key)} addressed={to === a.key}
-                onClick={() => live && setTo((t) => (t === a.key ? 'team' : a.key))} />
+                onClick={() => live && crew.length > 1 && setTo((t) => (t === a.key ? 'team' : a.key))} />
             ))}
           </div>
 
@@ -407,45 +478,57 @@ export default function TeamCall() {
           <div className="mt-3 min-h-[64px] rounded-xl px-4 py-3 flex items-center" style={{ background: 'rgba(255,255,255,.05)' }}>
             {listening ? (
               <div className="flex items-start justify-between gap-3 w-full">
-                <p className="text-[14px] text-white"><span className="text-[#12B76A] font-semibold mr-1.5">You{to !== 'team' ? ` → ${who(to).name}` : ''}:</span>{interim || <span className="text-white/50">Listening… take your time.</span>}
-                  <span className="block mt-1 text-[11.5px] text-white/45">Tap the mic again (or press space) to send.</span></p>
+                <div className="text-[14px] text-white">
+                  <span className="flex items-center gap-3">
+                    <span className="text-[#12B76A] font-semibold">Recording{to !== 'team' ? ` for ${who(to).name}` : ''}</span>
+                    <span className="tabular-nums text-white/60 text-[12.5px]">{recRef.current ? elapsed(recRef.current.startedAt, now) : ''}</span>
+                    <span className="flex items-end gap-[3px] h-5">{[0.5, 0.8, 1, 0.8, 0.5, 0.7, 0.9].map((m, i) => <span key={i} className="w-[3px] rounded-sm bg-[#12B76A] transition-all duration-75" style={{ height: `${Math.max(12, Math.min(100, level * 100 * m))}%` }} />)}</span>
+                  </span>
+                  <span className="block mt-1 text-[11.5px] text-white/45">{level > 0.05 ? 'I can hear you. ' : 'Speak now. '}Tap the mic again (or press space) to send.</span>
+                </div>
                 <button onClick={cancelMic} className="flex-shrink-0 rounded-lg px-2 py-1 text-[11.5px] text-white/70 hover:bg-white/10 inline-flex items-center gap-1"><X size={12} /> Cancel</button>
               </div>
             )
               : caption ? <p className="text-[14px] text-white leading-snug"><span className="font-semibold mr-1.5" style={{ color: who(caption.agent).color }}>{who(caption.agent).name}:</span>{caption.text}</p>
+                : transcribing ? <p className="text-[13px] text-white/60 inline-flex items-center gap-2"><Dots color="rgba(255,255,255,.6)" /> Getting what you said…</p>
                 : thinking ? <p className="text-[13px] text-white/60 inline-flex items-center gap-2"><Dots color="rgba(255,255,255,.6)" /> {to === 'team' ? 'The team is thinking' : `${who(to).name} is thinking`}</p>
-                  : live ? <p className="text-[13px] text-white/50">{SR ? 'Tap the mic or press the space bar and ask anything.' : 'Type a question below.'} {to === 'team' ? 'Tap a tile to ask one person.' : `Asking ${who(to).name}. Tap their tile again for everyone.`}</p>
+                : nextBusy ? <p className="text-[13px] text-white/60 inline-flex items-center gap-2"><Dots color="rgba(255,255,255,.6)" /> {who(call.chair || 'bayo').name} is moving the meeting on…</p>
+                  : live ? <p className="text-[13px] text-white/50">{autoRun ? `${who(call.chair || 'bayo').name} is running the meeting. Tap the mic (or space) to cut in.` : CAN_MIC ? 'Tap the mic or press the space bar and ask anything.' : 'Type a question below.'} {to === 'team' ? 'Tap a tile to ask one person.' : `Asking ${who(to).name}. Tap their tile again for everyone.`}</p>
                     : <p className="text-[13px] text-white/70">Call ended{call.headline ? `: ${call.headline}` : ''}</p>}
           </div>
 
           {/* Controls */}
           {live ? (
             <div className="mt-3 flex items-center gap-2">
-              <button onClick={toggleMic} disabled={thinking && !listening} title={listening ? 'Send what you said' : 'Talk (space bar)'}
+              <button onClick={toggleMic} disabled={(thinking && !listening) || transcribing} title={listening ? 'Send what you said' : 'Talk (space bar)'}
                 className="relative w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0 text-white disabled:opacity-50 transition"
                 style={{ background: listening ? '#12B76A' : 'rgba(255,255,255,.12)' }}>
                 {listening && <span className="absolute inset-0 rounded-full call-ring" style={{ '--c': '#12B76A' }} />}
-                <span className="relative">{!SR ? <MicOff size={20} /> : listening ? <Send size={18} /> : <Mic size={20} />}</span>
+                <span className="relative">{!CAN_MIC ? <MicOff size={20} /> : transcribing ? <Spinner size={16} /> : listening ? <Send size={18} /> : <Mic size={20} />}</span>
               </button>
               <div className="flex-1 min-w-0 flex items-center rounded-full pl-4 pr-1 h-12" style={{ background: 'rgba(255,255,255,.08)' }}>
                 <input className="flex-1 min-w-0 bg-transparent text-[13.5px] text-white placeholder:text-white/40 outline-none" value={draft} onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') send(draft); }}
                   placeholder={to === 'team' ? 'Ask the team anything…' : `Ask ${who(to).name}…`} />
+                <button className="h-10 px-3 mr-1 rounded-full flex items-center gap-1.5 text-[12px] font-semibold text-white disabled:opacity-40 hover:brightness-110" style={{ background: '#B42318' }} disabled={thinking} onClick={() => debate(draft)} title={draft.trim() ? 'Make them argue this out' : 'Make them argue out the fastest way to paying estates'}><Swords size={14} /> <span className="hidden sm:inline">Debate it</span></button>
                 <button className="w-10 h-10 rounded-full flex items-center justify-center text-white disabled:opacity-40" style={{ background: '#059669' }} disabled={!draft.trim() || thinking} onClick={() => send(draft)}>{thinking ? <Spinner size={14} /> : <Send size={15} />}</button>
               </div>
-              <button onClick={end} disabled={ending} title="End the call" className="w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0 text-white disabled:opacity-60" style={{ background: '#D92D20' }}>
+              <button onClick={() => end()} disabled={ending} title="End the call" className="w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0 text-white disabled:opacity-60" style={{ background: '#D92D20' }}>
                 {ending ? <Spinner size={16} /> : <PhoneOff size={19} />}
               </button>
             </div>
           ) : (
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
               <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-white bg-white/10 hover:bg-white/15 inline-flex items-center gap-1.5" onClick={() => navigate('/team')}><ArrowLeft size={14} /> Back to the AI team</button>
-              <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-white inline-flex items-center gap-1.5" style={{ background: '#12B76A' }} onClick={() => { setCall(null); join(true); }}><Phone size={14} /> New call</button>
+              <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-white inline-flex items-center gap-1.5" style={{ background: '#12B76A' }} onClick={() => { const m = call.members; setCall(null); join(true, m); }}><Phone size={14} /> Call again</button>
             </div>
           )}
           {live && (
             <div className="mt-2.5 flex flex-wrap gap-1.5 justify-center">
-              {['How are we doing against the goal?', 'What did Funmi catch today?', 'What should I personally do today?', 'Who is falling behind and why?'].map((q) => (
+              {['Fastest way to 5 paying estates this month?', 'Facility managers or residents\' associations first?', 'What should we stop doing right now?'].map((q) => (
+                <button key={q} disabled={thinking} onClick={() => debate(q)} className="rounded-full px-3 py-1 text-[11.5px] text-[#FDA29B] hover:text-white disabled:opacity-40 inline-flex items-center gap-1" style={{ border: '1px solid rgba(240,68,56,.35)' }}><Swords size={11} /> {q}</button>
+              ))}
+              {['How are we doing against the goal?', 'What should I personally do today?'].map((q) => (
                 <button key={q} disabled={thinking} onClick={() => send(q)} className="rounded-full px-3 py-1 text-[11.5px] text-white/75 hover:text-white disabled:opacity-40" style={{ border: '1px solid rgba(255,255,255,.14)' }}>{q}</button>
               ))}
             </div>
@@ -457,17 +540,39 @@ export default function TeamCall() {
           <div className="p-2 border-b border-[#F2F4F7]">
             <div className="tabs w-full">
               <button className="tab flex-1 inline-flex items-center justify-center gap-1.5" style={panel === 'transcript' ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.06)' } : undefined} onClick={() => setPanel('transcript')}><MessageSquare size={13} /> Transcript</button>
-              <button className="tab flex-1 inline-flex items-center justify-center gap-1.5" style={panel === 'actions' ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.06)' } : undefined} onClick={() => setPanel('actions')}><ListChecks size={13} /> Actions{waiting ? ` · ${waiting}` : ''}</button>
+              <button className="tab flex-1 inline-flex items-center justify-center gap-1.5" style={panel === 'actions' ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.06)' } : undefined} onClick={() => setPanel('actions')}><ListChecks size={13} /> Decisions & actions{waiting + decisions.length ? ` · ${waiting + decisions.length}` : ''}</button>
             </div>
           </div>
           <div className="flex-1 overflow-y-auto p-3">
             {panel === 'transcript' ? (
               <>
+                {!!call.agenda?.length && (
+                  <div className="mb-3 rounded-xl p-2.5" style={{ background: '#F9FAFB', border: '1px solid #EAECF0' }}>
+                    <p className="text-[10.5px] font-bold uppercase tracking-wide text-[#667085] mb-1">Agenda · {who(call.chair || 'bayo').name} chairs</p>
+                    {call.agenda.map((x, i) => {
+                      const current = !x.done && call.agenda.findIndex((y) => !y.done) === i;
+                      return (
+                        <p key={x._id || i} className={`text-[11.5px] flex gap-1.5 py-0.5 ${x.done ? 'text-[#98A2B3] line-through' : current ? 'text-[#101828] font-semibold' : 'text-[#475467]'}`}>
+                          <span className="flex-shrink-0">{x.done ? '✓' : current ? '▶' : `${i + 1}.`}</span>
+                          <span>{x.title} <span className="font-normal no-underline" style={{ color: who(x.owner).color }}>· {who(x.owner).name}</span></span>
+                        </p>
+                      );
+                    })}
+                  </div>
+                )}
                 <Transcript lines={shown} who={who} endRef={endRef} />
                 {thinking && <div className="mt-2 flex items-center gap-2 text-[12px] text-[#98A2B3]"><Dots color="#98A2B3" /> thinking</div>}
               </>
             ) : (
               <div className="space-y-2">
+                {decisions.map((d) => (
+                  <div key={d._id} className="rounded-xl p-3" style={{ background: '#ECFDF3', border: '1px solid #ABEFC6' }}>
+                    <p className="text-[10.5px] font-bold uppercase tracking-wide text-[#067647] inline-flex items-center gap-1"><Gavel size={11} /> Decision</p>
+                    <p className="mt-0.5 text-[12.5px] font-semibold text-[#101828]">{d.summary}</p>
+                    {d.why && <p className="mt-0.5 text-[11.5px] text-[#475467]">{d.why}</p>}
+                    <p className="mt-1 text-[11px] text-[#067647]">{[d.owner && who(d.owner).name, d.metric, d.deadline && `by ${d.deadline}`].filter(Boolean).join(' · ')}</p>
+                  </div>
+                ))}
                 {proposals.length ? proposals.map((p) => <Proposal key={p._id} p={p} who={who} busy={deciding === p._id} onDecide={decide} />)
                   : <p className="py-8 text-center text-[12.5px] text-[#667085]">Nothing proposed yet. Ask the team to do something and it shows up here.</p>}
                 {live && waiting > 0 && <p className="pt-1 text-[11px] text-[#98A2B3]">Anything you don't skip starts when the call ends.</p>}

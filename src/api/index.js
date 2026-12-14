@@ -320,10 +320,13 @@ export const aiTeamAPI = {
   forget:    (index)            => api.delete(`/ai-team/memory/${index}`),
   calls:     ()                 => api.get('/ai-team/calls'),
   call:      (id)               => api.get(`/ai-team/calls/${id}`),
-  joinCall:  (fresh = false)    => api.post('/ai-team/calls', { fresh }, { timeout: 90_000 }),
+  joinCall:  (fresh = false, members) => api.post('/ai-team/calls', { fresh, members }, { timeout: 90_000 }),
+  callDebate: (id, topic)       => api.post(`/ai-team/calls/${id}/debate`, { topic }, { timeout: 120_000 }),
   callSay:   (id, text, to)     => api.post(`/ai-team/calls/${id}/say`, { text, to }, { timeout: 150_000 }),
   callAction: (id, pid, start)  => api.post(`/ai-team/calls/${id}/proposals/${pid}`, { start }),
-  endCall:   (id)               => api.post(`/ai-team/calls/${id}/end`, {}, { timeout: 90_000 }),
+  endCall:   (id, quiet = false) => api.post(`/ai-team/calls/${id}/end`, { quiet }, { timeout: 90_000 }),
+  callNext:  (id)               => api.post(`/ai-team/calls/${id}/next`, {}, { timeout: 90_000 }),
+  transcribe: (blob)            => { const f = new FormData(); f.append('audio', blob, 'speech.wav'); return api.post('/ai-team/calls/transcribe', f, { timeout: 60_000 }); },
 };
 
 export const socialAPI = {

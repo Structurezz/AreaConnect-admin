@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, Search, ExternalLink, Mail, X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { ChevronLeft, ChevronRight, Search, ExternalLink, Mail, X, Phone } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { aiTeamAPI } from '../../api';
 import Spinner from '../ui/Spinner';
@@ -288,6 +289,7 @@ const since = (d) => {
 };
 
 export function Department({ agent: a, onClose, onTask, onRun, onPause, onAutopilot, version }) {
+  const navigate = useNavigate();
   const [d, setD] = useState(null);
   const [, tick] = useState(0);
   const [form, setForm] = useState(null);
@@ -313,6 +315,7 @@ export function Department({ agent: a, onClose, onTask, onRun, onPause, onAutopi
           ) : a.state === 'paused' ? <p className="text-[13px] text-[#B54708] font-medium">Paused. Nothing runs until you resume.</p>
             : <><p className="text-[11.5px] font-bold uppercase tracking-wide text-[#067647]">On duty</p><p className="text-[13px] text-[#344054] mt-0.5">{a.last ? `Last: ${a.last.text}` : 'Waiting for the first job.'}</p></>}
           <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button className="btn-primary text-[11.5px] px-2.5 py-1 rounded-lg inline-flex items-center gap-1" onClick={() => navigate(`/team/call?with=${a.key}`)}><Phone size={11} /> Call {a.name}</button>
             {a.jobs.map((j) => (
               <button key={j.key} className="btn-outline text-[11.5px] px-2.5 py-1 rounded-lg disabled:opacity-50" disabled={!!busy} onClick={() => act(`run:${j.key}`, () => onRun(a, j))}>
                 {busy === `run:${j.key}` ? <Spinner size={11} /> : '▶'} {j.title}
