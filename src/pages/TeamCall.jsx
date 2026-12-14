@@ -19,6 +19,7 @@ import { canRecord, startRecording } from '../utils/recorder';
 
 const errMsg = (e) => e?.response?.data?.message || e?.message || 'Something went wrong';
 const YOU = { key: 'you', name: 'You', role: 'Founder', color: '#334155' };
+const ME = { key: 'you', name: 'Michael', role: 'Founder', color: '#0EA5E9' }; // your own card on the call
 const CAN_MIC = canRecord();
 const CAN_SPEAK = typeof window !== 'undefined' && 'speechSynthesis' in window;
 const PITCH = [1, 0.88, 1.12, 0.96, 1.2, 1.05, 0.92];
@@ -59,13 +60,13 @@ function Avatar({ a, size = 28 }) {
   return <span className="rounded-full flex items-center justify-center text-white font-bold flex-shrink-0" style={{ width: size, height: size, fontSize: size * 0.42, background: `linear-gradient(135deg, ${a.color}, ${a.color}bb)` }}>{a.name[0]}</span>;
 }
 
-function Tile({ a, speaking, thinking, addressed, onClick }) {
+function Tile({ a, speaking, thinking, addressed, onClick, me, level = 0 }) {
   return (
-    <button onClick={onClick} title={addressed ? 'Talking to everyone again' : `Talk to ${a.name}`}
+    <button onClick={onClick} title={me ? (speaking ? 'Send what you said' : 'Talk (space bar)') : addressed ? 'Talking to everyone again' : `Talk to ${a.name}`}
       className="relative rounded-2xl overflow-hidden flex flex-col items-center justify-center min-h-[132px] sm:min-h-[168px] transition-all duration-200"
       style={{ background: `radial-gradient(circle at 50% 38%, ${a.color}${speaking ? '55' : '30'}, #0b1220 72%)`, boxShadow: speaking ? `0 0 0 3px ${a.color}, 0 0 32px ${a.color}55` : addressed ? '0 0 0 2px rgba(255,255,255,.75)' : 'inset 0 0 0 1px rgba(255,255,255,.08)' }}>
       <span className="relative">
-        {speaking && <span className="absolute inset-0 rounded-full call-ring" style={{ '--c': a.color }} />}
+        {speaking && <span className="absolute inset-0 rounded-full call-ring" style={{ '--c': a.color, ...(me ? { transform: `scale(${1 + Math.min(0.5, level)})` } : {}) }} />}
         <span className="relative rounded-full flex items-center justify-center text-white font-bold w-14 h-14 sm:w-[72px] sm:h-[72px] text-[24px] sm:text-[30px]" style={{ background: `linear-gradient(135deg, ${a.color}, ${a.color}aa)` }}>{a.name[0]}</span>
       </span>
       <span className="absolute left-2.5 bottom-2 right-2.5 flex items-center justify-between gap-2">
@@ -73,8 +74,9 @@ function Tile({ a, speaking, thinking, addressed, onClick }) {
           <span className="block text-[12.5px] font-semibold text-white truncate">{a.name}</span>
           <span className="block text-[10.5px] text-white/60 truncate">{a.role}</span>
         </span>
-        {speaking ? <Bars color={a.color} /> : thinking ? <Dots color="rgba(255,255,255,.7)" /> : null}
+        {speaking ? <Bars color={a.color} /> : thinking ? <Dots color="rgba(255,255,255,.7)" /> : me ? <Mic size={13} className="text-white/50" /> : null}
       </span>
+      {me && <span className="absolute top-2 left-2 rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white">YOU</span>}
       {addressed && <span className="absolute top-2 left-2 rounded-full bg-white/90 px-2 py-0.5 text-[10px] font-bold text-[#0b1220]">YOU'RE ASKING</span>}
     </button>
   );
@@ -97,7 +99,12 @@ function Proposal({ p, who, onDecide, busy }) {
             <button className="btn-ghost px-2 py-1 rounded-lg text-[11.5px] inline-flex items-center gap-1 disabled:opacity-50" disabled={busy} onClick={() => onDecide(p, false)}><X size={12} /> Skip</button>
             <button className="btn-primary px-2.5 py-1 rounded-lg text-[11.5px] inline-flex items-center gap-1 disabled:opacity-50" disabled={busy} onClick={() => onDecide(p, true)}>{busy ? <Spinner size={11} /> : <Check size={12} />} Start now</button>
           </>
-        ) : <span className={`text-[11.5px] font-semibold ${p.status === 'started' ? 'text-[#067647]' : 'text-[#98A2B3]'}`}>{p.status === 'started' ? '✓ Started' : 'Skipped'}</span>}
+        ) : p.status === 'started' ? (
+          <>
+            <span className="text-[11.5px] font-semibold text-[#067647] mr-auto">✓ Logged · {a.name} is on it</span>
+            <button className="btn-ghost px-2 py-1 rounded-lg text-[11.5px] inline-flex items-center gap-1 disabled:opacity-50" disabled={busy} onClick={() => onDecide(p, false)}>{busy ? <Spinner size={11} /> : <X size={12} />} Cancel</button>
+          </>
+        ) : <span className="text-[11.5px] font-semibold text-[#98A2B3]">Cancelled</span>}
       </div>
     </div>
   );
@@ -135,6 +142,7 @@ function Transcript({ lines, who, endRef }) {
 export default function TeamCall() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
+  const [topic, setTopic] = useState('');
   const [picked, setPicked] = useState(() => (params.get('with') ? params.get('with').split(',').filter(Boolean) : null)); // null = everyone
   const [decisions, setDecisions] = useState([]);
   const [agents, setAgents] = useState([]);
@@ -176,16 +184,49 @@ export default function TeamCall() {
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [shown.length, thinking]);
 
   // ── Playback: one speaker at a time, out loud when the voice is on ──
+  // Browsers only allow speech that starts from a click, so every button that
+  // leads to the team talking calls unlockSpeech() before its first await.
+  const spoken = useRef([]); // Chrome drops utterances it garbage-collects mid-line
+  const blockedWarned = useRef(false);
+  const unlockSpeech = () => {
+    if (!CAN_SPEAK) return;
+    const ss = window.speechSynthesis;
+    ss.resume();
+    const u = new SpeechSynthesisUtterance(' ');
+    u.volume = 0;
+    ss.speak(u);
+  };
   const speakLine = (l) => new Promise((resolve) => {
+    const ss = window.speechSynthesis;
     const i = indexOf(l.agent);
-    const u = new SpeechSynthesisUtterance(l.text);
     const vs = voicesRef.current;
-    if (vs.length) u.voice = vs[i % vs.length];
-    u.pitch = PITCH[i % PITCH.length]; u.rate = RATE[i % RATE.length];
+    // Chrome's online voices stop after ~15 s, so speak a sentence at a time.
+    const parts = (l.text.match(/[^.!?]+[.!?]*\s*/g) || [l.text]).reduce((acc, x) => {
+      if (acc.length && (acc[acc.length - 1] + x).length < 180) acc[acc.length - 1] += x; else acc.push(x);
+      return acc;
+    }, []).map((x) => x.trim()).filter(Boolean);
     // Some browsers never fire onend: don't wait forever.
-    const t = setTimeout(resolve, Math.max(4000, l.text.length * 95));
-    u.onend = u.onerror = () => { clearTimeout(t); resolve(); };
-    window.speechSynthesis.speak(u);
+    const t = setTimeout(done, Math.max(4000, l.text.length * 95));
+    let left = parts.length;
+    function done() { clearTimeout(t); spoken.current = []; resolve(); }
+    ss.resume(); // a cancel() can leave Chrome paused for good
+    spoken.current = parts.map((text) => {
+      const u = new SpeechSynthesisUtterance(text);
+      if (vs.length) { u.voice = vs[i % vs.length]; u.lang = u.voice.lang; }
+      u.pitch = PITCH[i % PITCH.length]; u.rate = RATE[i % RATE.length];
+      u.onend = () => { if (--left <= 0) done(); };
+      u.onerror = (e) => {
+        if (e.error === 'not-allowed' && !blockedWarned.current) {
+          blockedWarned.current = true;
+          toast('Your browser blocked the voices. Click the speaker icon to hear the team.');
+        }
+        if (e.error !== 'interrupted' && e.error !== 'canceled') console.warn('Team voice error:', e.error);
+        done();
+      };
+      ss.speak(u);
+      return u;
+    });
+    if (!parts.length) done();
   });
   const play = async () => {
     if (playing.current) return;
@@ -215,9 +256,11 @@ export default function TeamCall() {
 
   // ── Call ────────────────────────────────────────────────────────────
   const join = async (fresh = false, members = picked) => {
+    unlockSpeech();
     setJoining(true); setReview(null);
     try {
-      const { data } = await aiTeamAPI.joinCall(fresh, members?.length ? members : undefined);
+      const { data } = await aiTeamAPI.joinCall(fresh, members?.length ? members : undefined, topic.trim() || undefined);
+      setTopic('');
       setCall(data.call); setProposals(data.call.proposals || []); setDecisions(data.call.decisions || []); setShown([]);
       setAutoRun(Boolean(data.call.chair) && data.call.agenda?.some((x) => !x.done));
       if (data.rejoined) { setShown(data.call.transcript); toast('Rejoined the call in progress'); } else enqueue(data.call.transcript);
@@ -228,13 +271,14 @@ export default function TeamCall() {
     const text = String(raw || '').trim();
     if (!text || thinking || !call || call.status !== 'live') return;
     skip();
+    unlockSpeech();
     setShown((s) => [...s, { agent: 'you', to, text }]);
     setDraft('');
     setThinking(true);
     try {
       const { data } = await aiTeamAPI.callSay(call._id, text, to);
       setProposals(data.call.proposals || []);
-      if (data.proposals?.length) toast.success(`${data.proposals.length} new action${data.proposals.length === 1 ? '' : 's'} proposed`);
+      if (data.proposals?.length) toast.success(`${data.proposals.length} task${data.proposals.length === 1 ? '' : 's'} logged`);
       enqueue(data.lines);
     } catch (e) { toast.error(errMsg(e)); } finally { setThinking(false); }
   };
@@ -309,7 +353,7 @@ export default function TeamCall() {
 
   const decide = async (p, start) => {
     setDeciding(p._id);
-    try { const { data } = await aiTeamAPI.callAction(call._id, p._id, start); setProposals(data.call.proposals); if (start) toast.success(`${who(p.agent).name} is on it`); } catch (e) { toast.error(errMsg(e)); } finally { setDeciding(''); }
+    try { const { data } = await aiTeamAPI.callAction(call._id, p._id, start); setProposals(data.call.proposals); toast.success(start ? `${who(p.agent).name} is on it` : `Cancelled: ${p.title}`); } catch (e) { toast.error(errMsg(e)); } finally { setDeciding(''); }
   };
   // quiet: the chair already closed the meeting out loud.
   const end = async (quiet = false) => {
@@ -359,10 +403,11 @@ export default function TeamCall() {
   };
 
   const waiting = proposals.filter((p) => p.status === 'proposed').length;
+  const logged = proposals.filter((p) => p.status === 'started').length;
   const live = call?.status === 'live';
   const crew = call?.members?.length ? agents.filter((a) => call.members.includes(a.key)) : agents;
   const thinkers = thinking ? (to === 'team' ? crew.map((a) => a.key) : [to]) : [];
-  const title = !call ? '' : crew.length === agents.length ? 'War room · the whole team' : crew.length === 1 ? `One-to-one with ${crew[0].name}` : `Meeting · ${crew.map((a) => a.name).join(', ')}`;
+  const title = !call ? '' : `${crew.length === agents.length ? 'Meeting · the whole team' : crew.length === 1 ? `One-to-one with ${crew[0].name}` : `Meeting · ${crew.map((a) => a.name).join(', ')}`}${call.topic ? ` · ${call.topic}` : ''}`;
   const chosen = picked?.length ? agents.filter((a) => picked.includes(a.key)) : agents;
   const togglePick = (k) => setPicked((p) => {
     const cur = p?.length ? p : agents.map((a) => a.key);
@@ -378,7 +423,7 @@ export default function TeamCall() {
         <Link to="/team" className="inline-flex items-center gap-1 text-[12.5px] text-[#667085] hover:text-[#101828] mb-4"><ArrowLeft size={14} /> AI team</Link>
         <div className="rounded-2xl p-6 sm:p-8 text-center text-white" style={{ background: 'radial-gradient(circle at 50% 0%, #1e293b, #0b1220 70%)' }}>
           <h1 className="text-[22px] font-semibold">Call the team</h1>
-          <p className="mt-1.5 text-[13.5px] text-white/70 max-w-lg mx-auto">Everyone, a few of them, or one-to-one. They give you their round and argue out the best move, then ask anything: out loud with the mic (or the space bar) or by typing. Hit <b className="text-white">Debate it</b> any time to make them fight a question out and land on a decision.</p>
+          <p className="mt-1.5 text-[13.5px] text-white/70 max-w-lg mx-auto">Everyone, a few of them, or one-to-one. Say what it's about, or leave it blank and they'll ask. Talk with the mic (or the space bar) or type. Every task you agree is logged straight away, and they tell you when it's all done.</p>
           <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/45">Who's on the call · tap to choose</p>
           <div className="mt-3 flex flex-wrap justify-center gap-3">
             {agents.map((a) => {
@@ -398,7 +443,10 @@ export default function TeamCall() {
           <div className="mt-3 flex justify-center gap-3 text-[12px]">
             <button className="text-white/60 hover:text-white underline-offset-2 hover:underline" onClick={() => setPicked(null)}>Everyone</button>
           </div>
-          <button className="mt-5 inline-flex items-center gap-2 rounded-full px-6 py-3 text-[14px] font-semibold disabled:opacity-60" style={{ background: '#12B76A' }} disabled={joining || !agents.length} onClick={() => join(false)}>
+          <input value={topic} onChange={(e) => setTopic(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !joining && agents.length) join(false); }} maxLength={500}
+            placeholder="What's this meeting about? (optional)"
+            className="mt-5 w-full max-w-md mx-auto block rounded-full px-4 py-2.5 text-[13.5px] text-white placeholder-white/40 outline-none focus:ring-2 focus:ring-[#12B76A]" style={{ background: 'rgba(255,255,255,.08)', border: '1px solid rgba(255,255,255,.16)' }} />
+          <button className="mt-4 inline-flex items-center gap-2 rounded-full px-6 py-3 text-[14px] font-semibold disabled:opacity-60" style={{ background: '#12B76A' }} disabled={joining || !agents.length} onClick={() => join(false)}>
             {joining ? <><Phone size={16} className="call-dial" /> Calling…</> : <><Phone size={16} /> {chosen.length === agents.length ? 'Call the whole team' : chosen.length === 1 ? `Call ${chosen[0].name}` : `Call ${chosen.map((a) => a.name).join(', ')}`}</>}
           </button>
           {joining && <p className="mt-3 text-[12px] text-white/60">{chosen.length === 1 ? `${chosen[0].name} is` : 'They\'re'} reading the numbers and the last 24 hours. A few seconds.</p>}
@@ -457,17 +505,19 @@ export default function TeamCall() {
             </div>
             <div className="flex items-center gap-1.5">
               {live && call.chair && (
-                <button onClick={() => setAutoRun((v) => !v)} title={autoRun ? 'Pause: the chair waits for you' : 'Let the chair run the meeting'}
+                <button onClick={() => { unlockSpeech(); setAutoRun((v) => !v); }} title={autoRun ? 'Pause: the chair waits for you' : 'Let the chair run the meeting'}
                   className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold inline-flex items-center gap-1.5 text-white" style={{ background: autoRun ? 'rgba(18,183,106,.22)' : 'rgba(255,255,255,.1)', border: `1px solid ${autoRun ? '#12B76A' : 'rgba(255,255,255,.2)'}` }}>
                   {autoRun ? <><span className="w-1.5 h-1.5 rounded-full bg-[#12B76A] animate-pulse" />{who(call.chair).name} is running it · Pause</> : <><Users size={12} />Let {who(call.chair).name} run it</>}
                 </button>
               )}
               {(speaking || queue.current.length > 0) && <button className="rounded-lg px-2 py-1 text-[11.5px] text-white/80 hover:bg-white/10 inline-flex items-center gap-1" onClick={skip} title="Skip to the end"><SkipForward size={13} /> Skip</button>}
-              {CAN_SPEAK && <button className="rounded-lg p-1.5 text-white/80 hover:bg-white/10" onClick={() => { if (voiceOn) window.speechSynthesis.cancel(); setVoiceOn((v) => !v); }} title={voiceOn ? 'Mute the team' : 'Hear the team'}>{voiceOn ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>}
+              {CAN_SPEAK && <button className="rounded-lg p-1.5 text-white/80 hover:bg-white/10" onClick={() => { if (voiceOn) window.speechSynthesis.cancel(); else unlockSpeech(); blockedWarned.current = false; setVoiceOn((v) => !v); }} title={voiceOn ? 'Mute the team' : 'Hear the team'}>{voiceOn ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>}
             </div>
           </div>
 
-          <div className={`grid gap-2.5 sm:gap-3 ${crew.length === 1 ? 'grid-cols-1 max-w-md w-full mx-auto' : crew.length === 2 || crew.length === 4 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'}`}>
+          <div className={`grid gap-2.5 sm:gap-3 ${crew.length + 1 === 2 || crew.length + 1 === 4 ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'}`}>
+            <Tile me a={ME} level={level} speaking={listening || speaking === 'you'} thinking={transcribing}
+              onClick={() => live && CAN_MIC && !((thinking && !listening) || transcribing) && toggleMic()} />
             {crew.map((a) => (
               <Tile key={a.key} a={a} speaking={speaking === a.key} thinking={thinkers.includes(a.key)} addressed={to === a.key}
                 onClick={() => live && crew.length > 1 && setTo((t) => (t === a.key ? 'team' : a.key))} />
@@ -540,7 +590,7 @@ export default function TeamCall() {
           <div className="p-2 border-b border-[#F2F4F7]">
             <div className="tabs w-full">
               <button className="tab flex-1 inline-flex items-center justify-center gap-1.5" style={panel === 'transcript' ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.06)' } : undefined} onClick={() => setPanel('transcript')}><MessageSquare size={13} /> Transcript</button>
-              <button className="tab flex-1 inline-flex items-center justify-center gap-1.5" style={panel === 'actions' ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.06)' } : undefined} onClick={() => setPanel('actions')}><ListChecks size={13} /> Decisions & actions{waiting + decisions.length ? ` · ${waiting + decisions.length}` : ''}</button>
+              <button className="tab flex-1 inline-flex items-center justify-center gap-1.5" style={panel === 'actions' ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.06)' } : undefined} onClick={() => setPanel('actions')}><ListChecks size={13} /> Decisions & tasks{waiting + logged + decisions.length ? ` · ${waiting + logged + decisions.length}` : ''}</button>
             </div>
           </div>
           <div className="flex-1 overflow-y-auto p-3">
@@ -574,8 +624,8 @@ export default function TeamCall() {
                   </div>
                 ))}
                 {proposals.length ? proposals.map((p) => <Proposal key={p._id} p={p} who={who} busy={deciding === p._id} onDecide={decide} />)
-                  : <p className="py-8 text-center text-[12.5px] text-[#667085]">Nothing proposed yet. Ask the team to do something and it shows up here.</p>}
-                {live && waiting > 0 && <p className="pt-1 text-[11px] text-[#98A2B3]">Anything you don't skip starts when the call ends.</p>}
+                  : <p className="py-8 text-center text-[12.5px] text-[#667085]">No tasks yet. Anything you agree with the team is logged here straight away.</p>}
+                {logged > 0 && <p className="pt-1 text-[11px] text-[#98A2B3]">Logged tasks are in each agent's Tasks list. {who(call?.chair || 'bayo').name} tells you (and emails you) when they're all done.</p>}
               </div>
             )}
           </div>

@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Menu, Search, Rocket, Building2, CornerDownLeft, X } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
 import Sidebar, { NAV } from './Sidebar';
+import TeamChime from '../aiTeam/TeamChime';
 import { estateAPI } from '../../api';
 
 const PAGES = NAV.flatMap(({ section, links }) => links.map((l) => ({ ...l, section })));
@@ -144,6 +145,7 @@ export default function AppLayout({ children }) {
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
 
+      <TeamChime />
       <Toaster position="top-right" toastOptions={{
         style: { background: '#FFFFFF', color: '#101828', border: '1px solid #E4E7EC', borderRadius: '10px', fontSize: '0.8125rem', boxShadow: '0 12px 24px -8px rgba(16,24,40,0.15)' },
         success: { iconTheme: { primary: '#059669', secondary: '#ECFDF3' } },

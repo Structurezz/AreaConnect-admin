@@ -320,7 +320,7 @@ export const aiTeamAPI = {
   forget:    (index)            => api.delete(`/ai-team/memory/${index}`),
   calls:     ()                 => api.get('/ai-team/calls'),
   call:      (id)               => api.get(`/ai-team/calls/${id}`),
-  joinCall:  (fresh = false, members) => api.post('/ai-team/calls', { fresh, members }, { timeout: 90_000 }),
+  joinCall:  (fresh = false, members, topic) => api.post('/ai-team/calls', { fresh, members, topic }, { timeout: 90_000 }),
   callDebate: (id, topic)       => api.post(`/ai-team/calls/${id}/debate`, { topic }, { timeout: 120_000 }),
   callSay:   (id, text, to)     => api.post(`/ai-team/calls/${id}/say`, { text, to }, { timeout: 150_000 }),
   callAction: (id, pid, start)  => api.post(`/ai-team/calls/${id}/proposals/${pid}`, { start }),

@@ -208,6 +208,9 @@ function TaskBody({ t, agents }) {
   const inp = t.input || {};
   const who = (k) => agents.find((a) => a.key === k)?.name || k;
   const parts = [];
+  if (inp.brief) parts.push(<Section key="brief" title="What was agreed"><p className="text-[13px] text-[#101828]">{inp.brief}</p></Section>);
+  if (r.report) parts.push(<Section key="report" title="What they did"><p className="text-[13px] leading-relaxed text-[#344054] whitespace-pre-wrap">{r.report}</p></Section>);
+  if (r.next?.length) parts.push(<Section key="next" title="Next"><List items={r.next} /></Section>);
   if (r.briefs?.length) parts.push(<Section key="briefs" title="Demo briefs">{r.briefs.map((b) => (
     <div key={b.demo} className="rounded-lg p-3 mb-2" style={{ border: '1px solid #EAECF0' }}>
       <p className="text-[13px] font-semibold text-[#101828]">{b.name}{b.company ? ` · ${b.company}` : ''} <span className="font-normal text-[#667085]">{when(b.start)}</span></p>
@@ -239,9 +242,9 @@ function TaskBody({ t, agents }) {
       <p className="font-semibold text-[#101828]">{e.subject}</p><p className="text-[#667085]">To {e.name || e.site} &lt;{e.email}&gt;</p>
       <p className="whitespace-pre-wrap text-[#344054] mt-1.5">{e.text}</p>
     </div>))}</Section>);
-  const known = ['briefs', 'ideas', 'moves', 'url', 'added', 'searched', 'metrics', 'sent', 'failed', 'skipped', 'sentAt', 'article', 'post'];
+  const known = ['report', 'next', 'brief', 'briefs', 'ideas', 'moves', 'url', 'added', 'searched', 'metrics', 'sent', 'failed', 'skipped', 'sentAt', 'article', 'post'];
   const extra = Object.fromEntries(Object.entries(r).filter(([k]) => !known.includes(k)));
-  const extraIn = Object.fromEntries(Object.entries(inp).filter(([k]) => !['prospects', 'emails'].includes(k)));
+  const extraIn = Object.fromEntries(Object.entries(inp).filter(([k]) => !['prospects', 'emails', 'brief'].includes(k)));
   if (Object.keys(extraIn).length) parts.push(<Section key="in" title="Instructions given"><pre className="text-[11.5px] bg-[#F9FAFB] rounded-lg p-3 overflow-auto">{JSON.stringify(extraIn, null, 2)}</pre></Section>);
   if (Object.keys(extra).length) parts.push(<Section key="ex" title="Other details"><pre className="text-[11.5px] bg-[#F9FAFB] rounded-lg p-3 overflow-auto">{JSON.stringify(extra, null, 2)}</pre></Section>);
   if (r.sent || r.failed?.length) parts.push(<Section key="res" title="Delivery"><p className="text-[12.5px] text-[#344054]">{r.sent?.length || 0} sent{r.failed?.length ? `, ${r.failed.length} failed` : ''}{r.skipped?.length ? `, ${r.skipped.length} not sent` : ''}{r.sentAt ? ` · ${when(r.sentAt)}` : ''}</p>{r.failed?.length > 0 && <List items={r.failed.map((f) => `${f.id}: ${f.error}`)} />}</Section>);
@@ -297,6 +300,12 @@ export function Department({ agent: a, onClose, onTask, onRun, onPause, onAutopi
   const load = useCallback(() => aiTeamAPI.department(a.key).then(({ data }) => setD(data)).catch((e) => toast.error(errMsg(e))), [a.key]);
   useEffect(() => { load(); }, [load, version]);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
+  const [show, setShow] = useState('open');
+  const OPEN = ['queued', 'running', 'needs_approval', 'approved'];
+  const logged = d?.logged || [];
+  const open = logged.filter((t) => OPEN.includes(t.status));
+  const finished = logged.filter((t) => !OPEN.includes(t.status));
+  const loggedPaged = usePaged(show === 'open' ? open : finished, 8);
   const feedPaged = usePaged(d?.feed || [], 10);
   const tasksPaged = usePaged(d?.tasks || [], 8);
   const act = async (key, fn, ok) => {
@@ -304,6 +313,8 @@ export function Department({ agent: a, onClose, onTask, onRun, onPause, onAutopi
     try { await fn(); if (ok) toast.success(ok); await load(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(''); }
   };
   const subs = a.subs || [];
+  const LABEL = { queued: 'To do', running: 'Working on it', needs_approval: 'Needs your OK', approved: 'Approved', done: 'Done', failed: 'Failed', rejected: 'Turned down', skipped: 'Cancelled' };
+  const from = (t) => (t.call ? `From your meeting${t.call.topic ? `: ${t.call.topic}` : t.call.headline ? `: ${t.call.headline}` : ''}` : t.source === 'admin' ? 'You asked' : t.source === 'standup' ? 'From the standup' : 'Asked by a teammate');
   const STATUS = { queued: '#475467', running: '#175CD3', done: '#067647', failed: '#B42318', needs_approval: '#B54708', approved: '#067647', rejected: '#475467', skipped: '#475467' };
   return (
     <Sidebar onClose={onClose} width={680} title={`${a.name} · ${a.role}`} subtitle={a.mission}>
@@ -316,15 +327,61 @@ export function Department({ agent: a, onClose, onTask, onRun, onPause, onAutopi
             : <><p className="text-[11.5px] font-bold uppercase tracking-wide text-[#067647]">On duty</p><p className="text-[13px] text-[#344054] mt-0.5">{a.last ? `Last: ${a.last.text}` : 'Waiting for the first job.'}</p></>}
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button className="btn-primary text-[11.5px] px-2.5 py-1 rounded-lg inline-flex items-center gap-1" onClick={() => navigate(`/team/call?with=${a.key}`)}><Phone size={11} /> Call {a.name}</button>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-3 text-[12px]">
+            <button className="text-[#475467] font-medium" onClick={() => onPause(a)}>{a.state === 'paused' ? 'Resume' : 'Pause'} {a.name}</button>
+            {a.autopilotable && <label className="inline-flex items-center gap-1.5 text-[#475467] cursor-pointer"><input type="checkbox" className="accent-[#059669]" checked={a.autopilot} onChange={() => onAutopilot(a)} /> Autopilot (send emails without asking)</label>}
+          </div>
+        </div>
+
+        {/* Logged tasks */}
+        <div>
+          <SectionTitle title="Tasks" hint={`Everything agreed with ${a.name}: in your meetings, by you, or asked by a teammate.`}
+            right={d && (
+              <div className="tabs">
+                {[['open', `Open · ${open.length}`], ['done', `Finished · ${finished.length}`]].map(([k, l]) => (
+                  <button key={k} className="tab text-[12px]" style={show === k ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.06)' } : undefined} onClick={() => setShow(k)}>{l}</button>
+                ))}
+              </div>
+            )} />
+          {!d ? <div className="flex justify-center py-6"><Spinner size={18} /></div> : (
+            <>
+              {show === 'open' && !open.length && finished.length > 0 && (
+                <p className="mb-2 rounded-xl px-3 py-2.5 text-[12.5px] font-medium text-[#067647]" style={{ background: '#ECFDF3', border: '1px solid #ABEFC6' }}>✓ All done. {a.name} has finished everything agreed.</p>
+              )}
+              <div className="space-y-2">
+                {loggedPaged.rows.map((t) => (
+                  <button key={t._id} className="w-full text-left rounded-xl p-3 hover:bg-[#F9FAFB]" style={{ border: '1px solid #EAECF0', borderLeft: `3px solid ${STATUS[t.status] || '#98A2B3'}` }} onClick={() => onTask(t._id)}>
+                    <div className="flex items-start gap-2">
+                      <span className="text-[13px] font-semibold text-[#101828] flex-1 min-w-0">{t.title}</span>
+                      <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap" style={{ color: STATUS[t.status], background: `${STATUS[t.status]}14` }}>
+                        {t.status === 'running' && <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: STATUS.running }} />}{LABEL[t.status] || t.status}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11.5px] text-[#98A2B3]">{from(t)} · {when(t.createdAt)}{t.finishedAt ? ` · finished ${when(t.finishedAt)}` : ''}</p>
+                    {(t.summary || t.error) && <p className={`mt-1 text-[12.5px] line-clamp-2 ${t.error ? 'text-[#B42318]' : 'text-[#475467]'}`}>{t.error || t.summary}</p>}
+                  </button>
+                ))}
+                {!loggedPaged.rows.length && <p className="px-3 py-6 text-center text-[12.5px] text-[#667085] rounded-xl" style={{ border: '1px dashed #D0D5DD' }}>{show === 'open' ? `Nothing open. Agree a task with ${a.name} on a call and it shows up here.` : 'Nothing finished in the last 30 days.'}</p>}
+              </div>
+              <Pager paged={loggedPaged} label="tasks" />
+            </>
+          )}
+        </div>
+
+        <details className="group rounded-xl" style={{ border: '1px solid #EAECF0' }}>
+          <summary className="cursor-pointer select-none px-4 py-3 text-[13px] font-semibold text-[#344054] flex items-center justify-between">
+            Routine work, schedule and sub-agents <ChevronRight size={15} className="text-[#98A2B3] transition-transform group-open:rotate-90" />
+          </summary>
+          <div className="px-4 pb-4 space-y-6">
+        <div>
+          <SectionTitle title="Run a job now" />
+          <div className="flex flex-wrap gap-2">
             {a.jobs.map((j) => (
               <button key={j.key} className="btn-outline text-[11.5px] px-2.5 py-1 rounded-lg disabled:opacity-50" disabled={!!busy} onClick={() => act(`run:${j.key}`, () => onRun(a, j))}>
                 {busy === `run:${j.key}` ? <Spinner size={11} /> : '▶'} {j.title}
               </button>
             ))}
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-3 text-[12px]">
-            <button className="text-[#475467] font-medium" onClick={() => onPause(a)}>{a.state === 'paused' ? 'Resume' : 'Pause'} {a.name}</button>
-            {a.autopilotable && <label className="inline-flex items-center gap-1.5 text-[#475467] cursor-pointer"><input type="checkbox" className="accent-[#059669]" checked={a.autopilot} onChange={() => onAutopilot(a)} /> Autopilot (send emails without asking)</label>}
           </div>
         </div>
 
@@ -395,7 +452,7 @@ export function Department({ agent: a, onClose, onTask, onRun, onPause, onAutopi
 
         {/* Recent work */}
         <div>
-          <SectionTitle title="Recent work" hint="Click a task for everything it did." />
+          <SectionTitle title="Routine work" hint="Scheduled jobs. Click one for everything it did." />
           {!d ? <div className="flex justify-center py-6"><Spinner size={18} /></div> : (
             <>
               <div className="rounded-xl divide-y divide-[#F2F4F7]" style={{ border: '1px solid #EAECF0' }}>
@@ -405,7 +462,7 @@ export function Department({ agent: a, onClose, onTask, onRun, onPause, onAutopi
                     {(t.summary || t.error) && <p className={`ml-3.5 truncate ${t.error ? 'text-[#B42318]' : 'text-[#667085]'}`}>{t.error || t.summary}</p>}
                   </button>
                 ))}
-                {!d.tasks.length && <p className="px-3 py-4 text-center text-[12.5px] text-[#667085]">No work yet.</p>}
+                {!d.tasks.length && <p className="px-3 py-4 text-center text-[12.5px] text-[#667085]">No routine work yet.</p>}
               </div>
               <Pager paged={tasksPaged} label="tasks" />
             </>
@@ -426,6 +483,8 @@ export function Department({ agent: a, onClose, onTask, onRun, onPause, onAutopi
             </>
           )}
         </div>
+          </div>
+        </details>
       </div>
     </Sidebar>
   );
