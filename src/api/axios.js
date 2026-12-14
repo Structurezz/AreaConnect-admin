@@ -29,12 +29,22 @@ export function refreshAccessToken() {
 
 // Only a real "no" from the server ends the session. A network blip or the
 // API restarting during a deploy (502/503) just fails that request.
+const signOutLocally = () => { localStorage.removeItem('accessToken'); localStorage.removeItem('refreshToken'); };
 const isRejected = (err) => [401, 403].includes(err?.response?.status);
 
 api.interceptors.response.use(
   (res) => res,
   async (err) => {
     const original = err.config;
+    // Signed in on another device: one device at a time, so this one is out.
+    if (err.response?.data?.code === 'SIGNED_IN_ELSEWHERE') {
+      signOutLocally();
+      const msg = err.response.data.message || 'You signed in on another device, so you were signed out here.';
+      try { sessionStorage.setItem('authNotice', msg); } catch {}
+      import('react-hot-toast').then(({ default: toast }) => toast(msg, { icon: '🔒', duration: 8000 })).catch(() => {});
+      window.dispatchEvent(new CustomEvent('auth:expired'));
+      return Promise.reject(err);
+    }
     if (err.response?.status === 401 && original && !original._retry && !/\/auth\/(login|register|refresh|logout)/.test(original.url || '')) {
       original._retry = true;
       try {
