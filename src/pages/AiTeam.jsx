@@ -63,6 +63,28 @@ function Pill({ tone, bg, children }) {
 }
 
 // ── Numbers strip ───────────────────────────────────────────────────
+function Playbook({ p }) {
+  const cols = [
+    ['Works', p.wins, '#067647', '#ECFDF3'],
+    ["Doesn't work", p.losses, '#B42318', '#FEF3F2'],
+    ['Testing next', p.tests, '#175CD3', '#EFF8FF'],
+    ['Biggest naira moves', p.money, '#6941C6', '#F9F5FF'],
+  ].filter(([, xs]) => xs?.length);
+  return (
+    <div className="glass-card p-4">
+      <p className="text-[14px] font-semibold text-[#101828] mb-3">{p.headline}</p>
+      <div className="grid gap-3 md:grid-cols-2">
+        {cols.map(([title, xs, fg, bg]) => (
+          <div key={title} className="rounded-xl p-3" style={{ background: bg }}>
+            <p className="text-[11.5px] font-semibold uppercase tracking-wide mb-1.5" style={{ color: fg }}>{title}</p>
+            <ul className="space-y-1.5">{xs.map((x, i) => <li key={i} className="text-[12.5px] leading-snug text-[#344054]">• {x}</li>)}</ul>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function Metrics({ m }) {
   if (!m) return null;
   const ch = m.site.visitorsChange;
@@ -75,8 +97,34 @@ function Metrics({ m }) {
     { icon: Share2, label: 'Posts (24 h)', value: m.social.posted24, sub: `${m.social.reels7} Reels this week` },
   ];
   const g = m.goal;
+  const r = m.revenue;
+  const naira = (n) => `₦${Math.round(n || 0).toLocaleString('en-NG')}`;
+  const short = (n) => (n >= 1e9 ? `₦${(n / 1e9).toFixed(n % 1e9 ? 1 : 0)}bn` : n >= 1e6 ? `₦${(n / 1e6).toFixed(1)}m` : naira(n));
   return (
     <>
+    {r && (
+      <div className="glass-card px-4 py-3 mb-3">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="min-w-0">
+            <p className="text-[11.5px] font-semibold uppercase tracking-wide text-[#7C3AED]">The money target</p>
+            <p className="text-[14px] font-semibold text-[#101828]">{short(r.target2027)} revenue in 2027 · {short(r.needMonthly)} a month</p>
+          </div>
+          <div className="flex-1 min-w-[160px]">
+            <div className="h-2.5 rounded-full overflow-hidden" style={{ background: '#F4EBFF' }}>
+              <div className="h-full rounded-full" style={{ width: `${Math.max(r.mrr ? 1 : 0, Math.min(100, (r.mrr / r.needMonthly) * 100))}%`, background: 'linear-gradient(90deg,#A78BFA,#7C3AED)' }} />
+            </div>
+          </div>
+          <p className="text-[13px] text-[#475467] whitespace-nowrap"><b className="text-[20px] text-[#101828]">{naira(r.mrr)}</b> /month now</p>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[#667085]">
+          <span><b className="text-[#344054]">{r.paying}</b> paying site{r.paying === 1 ? '' : 's'}</span>
+          <span>Gap <b className="text-[#344054]">{short(r.gapMonthly)}</b>/month ≈ <b className="text-[#344054]">{r.estatesNeeded.toLocaleString()}</b> estates</span>
+          <span><b className="text-[#344054]">{r.comped}</b> on free comps, worth <b className="text-[#344054]">{naira(r.compedWorth)}</b>/month if converted</span>
+          {r.compsEnding?.length > 0 && <span className="text-[#B54708]">Ending soon: {r.compsEnding.map((x) => `${x.name} (${new Date(x.endsAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })})`).join(', ')}</span>}
+          <span>Dues through the app (30 d): <b className="text-[#344054]">{naira(r.dues30?.amount)}</b></span>
+        </div>
+      </div>
+    )}
     {g && (
       <div className="glass-card px-4 py-3 mb-3 flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="min-w-0">
@@ -88,7 +136,7 @@ function Metrics({ m }) {
             <div className="h-full rounded-full" style={{ width: `${Math.min(100, (g.payingLagos / g.target) * 100)}%`, background: 'linear-gradient(90deg,#10B981,#059669)' }} />
           </div>
         </div>
-        <p className="text-[13px] text-[#475467] whitespace-nowrap"><b className="text-[20px] text-[#101828]">{g.payingLagos}</b> / {g.target} · {g.daysLeft} days left</p>
+        <p className="text-[13px] text-[#475467] whitespace-nowrap"><b className="text-[20px] text-[#101828]">{g.payingLagos}</b> / {g.target}{g.compedLagos ? ` (+${g.compedLagos} on comps)` : ''} · {g.daysLeft} days left</p>
       </div>
     )}
     <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 mb-5">
@@ -730,6 +778,12 @@ export default function AiTeam() {
             <SectionTitle title="The numbers" hint="Where the company stands right now, from the live database." />
             <Metrics m={data.metrics} />
           </section>
+          {data.playbook && (
+            <section className="mb-8">
+              <SectionTitle title="The playbook" hint={`What our own results say, rewritten every morning at 07:00 by Bayo (last ${new Date(data.playbook.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}). Every agent reads it before they work.`} />
+              <Playbook p={data.playbook} />
+            </section>
+          )}
           <section>
             <SectionTitle title="Live feed" hint="Every step the team takes, as it happens." />
             <Feed items={feed} agents={agents} filter={filter} setFilter={setFilter} onTask={setTaskOpen} />
