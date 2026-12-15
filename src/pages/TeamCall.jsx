@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
-  Mic, MicOff, PhoneOff, Phone, Volume2, VolumeX, Send, Check, X, SkipForward, ArrowLeft, ListChecks, MessageSquare, Users, ChevronRight, Swords, Gavel,
+  Mic, MicOff, PhoneOff, Phone, Volume2, VolumeX, Send, Check, X, SkipForward, ArrowLeft, ListChecks, MessageSquare, Users, ChevronRight, Swords, Gavel, UserPlus, LogOut,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { aiTeamAPI } from '../api';
@@ -278,6 +278,41 @@ export default function TeamCall() {
     } catch (e) { toast.error(errMsg(e)); } finally { setJoining(false); }
   };
 
+  // Back into a call that's still going: everything said so far, no restart.
+  const rejoin = async (id) => {
+    unlockSpeech();
+    setJoining(true); setReview(null);
+    try {
+      const { data } = await aiTeamAPI.call(id);
+      if (data.call.status !== 'live') { setReview(data.call); toast('That call has already ended'); return; }
+      setCall(data.call); setProposals(data.call.proposals || []); setDecisions(data.call.decisions || []);
+      setShown(data.call.transcript); setPrompts(START_PROMPTS); takePrompts(data.call); setTo('team');
+      setAutoRun(false);
+      toast('Rejoined the call');
+    } catch (e) { toast.error(errMsg(e)); } finally { setJoining(false); }
+  };
+  // Step out without ending it: the team keeps the call open for you.
+  const leave = () => {
+    skip(); cancelMic(); setAutoRun(false);
+    setCall(null);
+    aiTeamAPI.calls().then(({ data }) => setPast(data.items)).catch(() => {});
+    toast('You left the call. It stays open, so rejoin any time.');
+  };
+  const [adding, setAdding] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
+  const addAgent = async (k) => {
+    if (!call || adding) return;
+    skip(); unlockSpeech();
+    setAddOpen(false); setAdding(true);
+    setShown((s) => [...s, { agent: 'you', to: 'team', text: `Bringing in ${who(k).name}.` }]);
+    try {
+      const { data } = await aiTeamAPI.callAdd(call._id, [k]);
+      setCall((c) => ({ ...c, members: data.call.members, chair: data.call.chair }));
+      takePrompts(data.call);
+      enqueue(data.lines);
+    } catch (e) { toast.error(errMsg(e)); } finally { setAdding(false); }
+  };
+
   const send = async (raw) => {
     const text = String(raw || '').trim();
     if (!text || thinking || !call || call.status !== 'live') return;
@@ -467,12 +502,22 @@ export default function TeamCall() {
           {!CAN_MIC && <p className="mt-3 text-[11.5px] text-white/50">This browser can't use the microphone here, so you'll type.</p>}
         </div>
 
+        {past.filter((c) => c.status === 'live').map((c) => (
+          <div key={c._id} className="mt-4 glass-card px-4 py-3 flex items-center gap-3">
+            <span className="w-2 h-2 rounded-full bg-[#12B76A] animate-pulse flex-shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13px] font-semibold text-[#101828] truncate">Call in progress{c.members?.length && c.members.length < agents.length ? ` · ${c.members.map((k) => who(k).name).join(', ')}` : ' · the whole team'}</span>
+              <span className="block text-[11.5px] text-[#667085]">Started {new Date(c.createdAt).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', weekday: 'short', hour: '2-digit', minute: '2-digit' })} · {c.questions} question{c.questions === 1 ? '' : 's'} · {c.started} action{c.started === 1 ? '' : 's'}</span>
+            </span>
+            <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-white inline-flex items-center gap-1.5 disabled:opacity-60" style={{ background: '#12B76A' }} disabled={joining} onClick={() => rejoin(c._id)}><Phone size={14} /> Rejoin</button>
+          </div>
+        ))}
         <div className="mt-6">
           <h2 className="text-[14px] font-semibold text-[#101828] mb-2">Past calls</h2>
           {past.length ? (
             <div className="glass-card divide-y divide-[#F2F4F7]">
               {past.map((c) => (
-                <button key={c._id} className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-[#F9FAFB]" onClick={() => openPast(c._id)}>
+                <button key={c._id} className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-[#F9FAFB]" onClick={() => (c.status === 'live' ? rejoin(c._id) : openPast(c._id))}>
                   <span className="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0" style={{ background: c.status === 'live' ? '#ECFDF3' : '#F2F4F7', color: c.status === 'live' ? '#067647' : '#475467' }}><Users size={15} /></span>
                   <span className="min-w-0 flex-1">
                     <span className="block text-[13px] font-medium text-[#101828] truncate">{c.status === 'live' ? 'In progress' : c.headline || 'Standup call'}</span>
@@ -523,6 +568,24 @@ export default function TeamCall() {
                   className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold inline-flex items-center gap-1.5 text-white" style={{ background: autoRun ? 'rgba(18,183,106,.22)' : 'rgba(255,255,255,.1)', border: `1px solid ${autoRun ? '#12B76A' : 'rgba(255,255,255,.2)'}` }}>
                   {autoRun ? <><span className="w-1.5 h-1.5 rounded-full bg-[#12B76A] animate-pulse" />{who(call.chair).name} is running it · Pause</> : <><Users size={12} />Let {who(call.chair).name} run it</>}
                 </button>
+              )}
+              {live && crew.length < agents.length && (
+                <span className="relative">
+                  <button onClick={() => setAddOpen((v) => !v)} disabled={adding} title="Bring someone into the call"
+                    className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold inline-flex items-center gap-1.5 text-white disabled:opacity-60" style={{ background: 'rgba(255,255,255,.1)', border: '1px solid rgba(255,255,255,.2)' }}>
+                    {adding ? <Spinner size={12} /> : <UserPlus size={12} />} Add
+                  </button>
+                  {addOpen && (
+                    <span className="absolute right-0 top-full mt-1.5 z-20 w-52 rounded-xl p-1.5 shadow-xl" style={{ background: '#1e293b', border: '1px solid rgba(255,255,255,.12)' }}>
+                      {agents.filter((a) => !crew.some((x) => x.key === a.key)).map((a) => (
+                        <button key={a.key} onClick={() => addAgent(a.key)} className="w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-white/10">
+                          <Avatar a={a} size={24} />
+                          <span className="min-w-0"><span className="block text-[12.5px] font-semibold text-white leading-tight">{a.name}</span><span className="block text-[10.5px] text-white/50 truncate">{a.role}</span></span>
+                        </button>
+                      ))}
+                    </span>
+                  )}
+                </span>
               )}
               {(speaking || queue.current.length > 0) && <button className="rounded-lg px-2 py-1 text-[11.5px] text-white/80 hover:bg-white/10 inline-flex items-center gap-1" onClick={skip} title="Skip to the end"><SkipForward size={13} /> Skip</button>}
               {CAN_SPEAK && <button className="rounded-lg p-1.5 text-white/80 hover:bg-white/10" onClick={() => { if (voiceOn) window.speechSynthesis.cancel(); else unlockSpeech(); blockedWarned.current = false; setVoiceOn((v) => !v); }} title={voiceOn ? 'Mute the team' : 'Hear the team'}>{voiceOn ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>}
@@ -577,6 +640,9 @@ export default function TeamCall() {
                 <button className="h-10 px-3 mr-1 rounded-full flex items-center gap-1.5 text-[12px] font-semibold text-white disabled:opacity-40 hover:brightness-110" style={{ background: '#B42318' }} disabled={thinking} onClick={() => debate(draft)} title={draft.trim() ? 'Make them argue this out' : 'Make them argue out the fastest way to paying estates'}><Swords size={14} /> <span className="hidden sm:inline">Debate it</span></button>
                 <button className="w-10 h-10 rounded-full flex items-center justify-center text-white disabled:opacity-40" style={{ background: '#059669' }} disabled={!draft.trim() || thinking} onClick={() => send(draft)}>{thinking ? <Spinner size={14} /> : <Send size={15} />}</button>
               </div>
+              <button onClick={leave} disabled={ending} title="Leave: the call stays open and you can rejoin" className="w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0 text-white bg-white/10 hover:bg-white/15 disabled:opacity-60">
+                <LogOut size={18} />
+              </button>
               <button onClick={() => end()} disabled={ending} title="End the call" className="w-12 h-12 rounded-full flex items-center justify-center flex-shrink-0 text-white disabled:opacity-60" style={{ background: '#D92D20' }}>
                 {ending ? <Spinner size={16} /> : <PhoneOff size={19} />}
               </button>

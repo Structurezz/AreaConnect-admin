@@ -326,6 +326,7 @@ export const aiTeamAPI = {
   callAction: (id, pid, start)  => api.post(`/ai-team/calls/${id}/proposals/${pid}`, { start }),
   endCall:   (id, quiet = false) => api.post(`/ai-team/calls/${id}/end`, { quiet }, { timeout: 90_000 }),
   callNext:  (id)               => api.post(`/ai-team/calls/${id}/next`, {}, { timeout: 90_000 }),
+  callAdd:   (id, add)          => api.post(`/ai-team/calls/${id}/members`, { add }, { timeout: 90_000 }),
   transcribe: (blob)            => { const f = new FormData(); f.append('audio', blob, 'speech.wav'); return api.post('/ai-team/calls/transcribe', f, { timeout: 60_000 }); },
 };
 
