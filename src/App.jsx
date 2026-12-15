@@ -90,6 +90,7 @@ function AppRoutes() {
       <Route path="/marketplace" element={<RequireAdmin><MarketplaceRevenue /></RequireAdmin>} />
       <Route path="/team" element={<RequireAdmin><AiTeam /></RequireAdmin>} />
       <Route path="/team/call" element={<RequireAdmin><TeamCall /></RequireAdmin>} />
+      <Route path="/team/:section" element={<RequireAdmin><AiTeam /></RequireAdmin>} />
       <Route path="/social" element={<RequireAdmin><Social /></RequireAdmin>} />
       <Route path="/social/:id" element={<RequireAdmin><SocialPost /></RequireAdmin>} />
       <Route path="/calls" element={<RequireAdmin><Calls /></RequireAdmin>} />

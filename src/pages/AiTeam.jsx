@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Play, Pause, RefreshCw, Send, Check, X, Sunrise, Users, Zap, Activity, Inbox, ListChecks, FileText,
-  TrendingUp, TrendingDown, Eye, UserPlus, CalendarCheck, Mail, Share2, ChevronDown, Bot, Phone, ShieldCheck, MessageCircle, ExternalLink,
+  TrendingUp, TrendingDown, Eye, UserPlus, CalendarCheck, Mail, Share2, ChevronDown, Bot, Phone, ShieldCheck, MessageCircle, ExternalLink, Brain, Plus,
 } from 'lucide-react';
 import { EmailsTab, EmailPreview, TaskDetail, Department, usePaged, Pager, SectionTitle } from '../components/aiTeam/Details';
 import Office from '../components/aiTeam/Office';
@@ -504,27 +504,123 @@ function Report({ r, agents }) {
 }
 
 // ── Page ────────────────────────────────────────────────────────────
+// Michael hands out work: to one agent or the whole team, optionally by
+// when. It starts now; the list below follows it to done.
+function GiveTask({ agents, onGiven }) {
+  const [to, setTo] = useState('team');
+  const [text, setText] = useState('');
+  const [due, setDue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const give = async () => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    try {
+      const { data } = await aiTeamAPI.assign({ to, text: text.trim(), due: due.trim() || undefined });
+      const names = [...new Set(data.tasks.map((t) => agents.find((a) => a.key === t.agent)?.name || t.agent))];
+      toast.success(`${names.join(' and ')} ${names.length === 1 ? 'is' : 'are'} on it`);
+      setText(''); setDue(''); onGiven?.();
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+  const chip = (k, label, color) => (
+    <button key={k} onClick={() => setTo(k)} className="rounded-full pl-1 pr-3 py-1 text-[12.5px] font-medium inline-flex items-center gap-1.5 transition"
+      style={to === k ? { background: '#101828', color: '#fff' } : { background: '#fff', color: '#344054', border: '1px solid #EAECF0' }}>
+      <span className="w-6 h-6 rounded-full flex items-center justify-center text-[11px] font-bold text-white" style={{ background: color }}>{label[0]}</span>{label}
+    </button>
+  );
+  return (
+    <div className="glass-card p-4 sm:p-5">
+      <p className="text-[12px] font-semibold text-[#667085] mb-2">Who's it for?</p>
+      <div className="flex flex-wrap gap-1.5">
+        {chip('team', 'Whole team', '#101828')}
+        {agents.map((a) => chip(a.key, a.name, a.color))}
+      </div>
+      <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) give(); }}
+        placeholder={to === 'team' ? 'e.g. Get 3 demos booked with Lekki facility managers this week' : `What should ${agents.find((a) => a.key === to)?.name || 'they'} do?`}
+        className="input-field mt-3 w-full text-[13.5px] resize-y" />
+      <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2">
+        <input value={due} onChange={(e) => setDue(e.target.value)} placeholder="By when? (optional, e.g. Friday)" className="input-field sm:!w-64 text-[13px]" />
+        <p className="text-[11.5px] text-[#98A2B3] flex-1">{to === 'team' ? 'Split between the right people and started now.' : 'Starts now. You get their report when it\'s done.'}</p>
+        <button className="btn-primary px-4 py-2 rounded-lg text-[13px] inline-flex items-center gap-1.5 justify-center disabled:opacity-50" disabled={busy || !text.trim()} onClick={give}>{busy ? <Spinner size={14} /> : <Send size={14} />} Give task</button>
+      </div>
+    </div>
+  );
+}
+
+function TaskList({ rows, agentOf, onOpen, empty }) {
+  if (!rows.length) return <p className="glass-card px-4 py-10 text-center text-[13px] text-[#667085]">{empty}</p>;
+  return (
+    <div className="glass-card divide-y divide-[#F2F4F7]">
+      {rows.map((t) => {
+        const a = agentOf[t.agent] || { name: t.agent, color: '#98A2B3' };
+        const [label, tone, bg] = TASK_STATUS[t.status] || TASK_STATUS.queued;
+        return (
+          <button key={t._id} onClick={() => onOpen(t._id)} className="w-full text-left px-4 py-3 flex items-start gap-3 hover:bg-[#F9FAFB]">
+            <Avatar agent={a} size={28} pulse={t.status === 'running'} />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-2 flex-wrap"><span className="text-[13px] font-semibold text-[#101828]">{a.name}</span><Pill tone={tone} bg={bg}>{label}</Pill>{t.input?.due && <span className="text-[11.5px] text-[#B54708]">by {t.input.due}</span>}</span>
+              <span className="block text-[13px] text-[#344054] mt-0.5">{t.title}</span>
+              {(t.summary || t.error) && <span className={`block text-[12px] mt-0.5 line-clamp-2 ${t.error ? 'text-[#B42318]' : 'text-[#667085]'}`}>{t.error || t.summary}</span>}
+            </span>
+            <span className="text-[11.5px] text-[#98A2B3] whitespace-nowrap">{ago(t.finishedAt || t.startedAt || t.createdAt)}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function Rule({ agents, onSaved }) {
+  const [to, setTo] = useState('team');
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    try { await aiTeamAPI.instruct({ to, text: text.trim(), now: false }); toast.success('Added to what the team remembers'); setText(''); onSaved?.(); } catch (e) { toast.error(errMsg(e)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="glass-card p-3 flex flex-col sm:flex-row gap-2 sm:items-center mb-3">
+      <select className="input-field sm:!w-44 text-[13px]" value={to} onChange={(e) => setTo(e.target.value)}>
+        <option value="team">Everyone</option>
+        {agents.map((a) => <option key={a.key} value={a.key}>{a.name}</option>)}
+      </select>
+      <input className="input-field flex-1 text-[13px]" placeholder="A standing rule, e.g. “Never pitch estates outside Lagos”" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') save(); }} />
+      <button className="btn-primary px-3 py-2 rounded-lg text-[13px] inline-flex items-center gap-1.5 justify-center disabled:opacity-50" disabled={busy || !text.trim()} onClick={save}>{busy ? <Spinner size={14} /> : <Check size={14} />} Add rule</button>
+    </div>
+  );
+}
+
+const SECTIONS = [
+  { key: 'overview', label: 'Overview', icon: Activity },
+  { key: 'tasks', label: 'Tasks', icon: ListChecks },
+  { key: 'inbox', label: 'Inbox', icon: Inbox },
+  { key: 'reports', label: 'Reports', icon: FileText },
+  { key: 'memory', label: 'Memory', icon: Brain },
+];
+
 export default function AiTeam() {
   const navigate = useNavigate();
+  const { section: raw } = useParams();
+  const section = SECTIONS.some((x) => x.key === raw) ? raw : 'overview';
   const [data, setData] = useState(null);
-  const [tab, setTab] = useState('feed');
+  const [inboxTab, setInboxTab] = useState('approvals');
   const [feed, setFeed] = useState([]);
   const [filter, setFilter] = useState('');
   const [approvals, setApprovals] = useState([]);
   const [tasks, setTasks] = useState([]);
+  const [mine, setMine] = useState([]);
   const [reports, setReports] = useState([]);
-  const [running, setRunning] = useState('');
   const [holding, setHolding] = useState('');
-  const [say, setSay] = useState({ to: 'team', text: '', now: true });
-  const [sending, setSending] = useState(false);
   const [taskOpen, setTaskOpen] = useState(null);
   const [dept, setDept] = useState(null);
   const [pulses, setPulses] = useState({});
   const [version, setVersion] = useState(0);
+  const [memVersion, setMemVersion] = useState(0);
   const { subscribe, connected } = useSocket() || {};
   const [taskFilter, setTaskFilter] = useState('');
   const shownTasks = taskFilter ? tasks.filter((t) => t.status === taskFilter) : tasks;
   const tasksPaged = usePaged(shownTasks, 20);
+  const minePaged = usePaged(mine, 8);
   const approvalsPaged = usePaged(approvals, 5);
   const reportsPaged = usePaged(reports, 10);
 
@@ -536,10 +632,13 @@ export default function AiTeam() {
   }, [filter]);
   const loadTab = useCallback(async () => {
     try {
-      if (tab === 'tasks') setTasks((await aiTeamAPI.tasks({ limit: 200 })).data.items);
-      if (tab === 'reports') setReports((await aiTeamAPI.reports()).data.items);
+      if (section === 'tasks') {
+        const [all, given] = await Promise.all([aiTeamAPI.tasks({ limit: 200 }), aiTeamAPI.tasks({ source: 'admin', limit: 40 })]);
+        setTasks(all.data.items); setMine(given.data.items);
+      }
+      if (section === 'reports') setReports((await aiTeamAPI.reports()).data.items);
     } catch (e) { toast.error(errMsg(e)); }
-  }, [tab]);
+  }, [section]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { loadTab(); }, [loadTab]);
   // Live: the server pushes every step ('team:event'); a packet runs down the
@@ -560,17 +659,14 @@ export default function AiTeam() {
     });
   }, [subscribe, filter]);
   useEffect(() => {
-    const t = setInterval(() => { if (document.visibilityState === 'visible') { load(); if (tab === 'tasks') loadTab(); } }, connected ? 30000 : 8000);
+    const t = setInterval(() => { if (document.visibilityState === 'visible') { load(); if (section === 'tasks') loadTab(); } }, connected ? 30000 : 8000);
     return () => clearInterval(t);
-  }, [load, loadTab, tab, connected]);
+  }, [load, loadTab, section, connected]);
 
   const agents = data?.agents || [];
   const agentOf = useMemo(() => Object.fromEntries(agents.map((a) => [a.key, a])), [agents]);
+  const go = (k) => navigate(k === 'overview' ? '/team' : `/team/${k}`);
 
-  const run = async (a, j) => {
-    setRunning(a.key);
-    try { await aiTeamAPI.run(a.key, j.key); toast.success(`${a.name} is on it: ${j.title}`); setTimeout(load, 1500); } catch (e) { toast.error(errMsg(e)); } finally { setRunning(''); }
-  };
   const pause = async (a) => {
     try { await aiTeamAPI.settings({ paused: { [a.key]: a.state !== 'paused' } }); load(); } catch (e) { toast.error(errMsg(e)); }
   };
@@ -583,156 +679,139 @@ export default function AiTeam() {
     try {
       const { data: d } = await aiTeamAPI.meeting(kind);
       toast.success(kind === 'morning' ? 'Morning report written' : `Standup held: ${d.report.actions?.length || 0} actions agreed`);
-      setTab('reports'); setReports((await aiTeamAPI.reports()).data.items); load();
+      go('reports'); setReports((await aiTeamAPI.reports()).data.items); load();
     } catch (e) { toast.error(errMsg(e)); } finally { setHolding(''); }
-  };
-  const send = async () => {
-    if (!say.text.trim()) return;
-    setSending(true);
-    try {
-      const { data: d } = await aiTeamAPI.instruct(say);
-      toast.success(d.tasks?.length ? `Turned into ${d.tasks.length} task${d.tasks.length === 1 ? '' : 's'}` : 'Noted for the next standup');
-      setSay((s) => ({ ...s, text: '' })); load();
-    } catch (e) { toast.error(errMsg(e)); } finally { setSending(false); }
   };
 
   if (!data) return <div className="flex justify-center py-24"><Spinner size={28} /></div>;
   const working = agents.filter((a) => a.state === 'working').length;
-  const tabStyle = (k) => (tab === k ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.06)' } : undefined);
+  const tabStyle = (on) => (on ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.06)' } : undefined);
+  const openMine = mine.filter((t) => ['queued', 'running', 'needs_approval', 'approved'].includes(t.status)).length;
 
   return (
     <div>
-      {/* ── Live operations ──────────────────────────────────────── */}
-      <section className="mb-8">
-        <Office agents={agents} metrics={data.metrics} pulses={pulses} feed={feed} connected={connected} onOpen={setDept}
-          description={`Six AI agents working around the clock to get AreaConnector seen. Morning report at ${data.schedule.morning}, standup at ${data.schedule.standup} (Lagos), or call them any time. Funmi checks every email before it goes out.`}
-          actions={(
-          <>
-            <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-[#344054] bg-white hover:bg-[#F9FAFB] inline-flex items-center gap-1.5 disabled:opacity-50" style={{ border: '1px solid #D0D5DD' }} disabled={!!holding} onClick={() => hold('morning')}>{holding === 'morning' ? <Spinner size={14} /> : <Sunrise size={14} />} Morning report now</button>
-            <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-white inline-flex items-center gap-1.5 hover:brightness-110" style={{ background: '#12B76A', boxShadow: '0 4px 14px rgba(18,183,106,.35)' }} onClick={() => navigate('/team/call')}><Phone size={14} /> Join standup call</button>
-          </>
-        )} />
-        <div className="mt-4 glass-card px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12px]">
-          <span className="font-semibold text-[#101828]">Daily rhythm (Lagos)</span>
-          {[['06:30', 'Ada checks the mix'], ['06:45', 'Kemi plans'], [data.schedule.morning, 'Morning report'], ['07:30', 'Article goes live'], [data.schedule.standup, 'Standup'], ['10:00', 'Tunde prospects'], ['11:45', 'Ngozi check-ins'], ['14:00', 'Bayo\'s moves'], ['17:30', 'Funmi audits the day']].map(([t, d]) => (
-            <span key={t + d} className="text-[#475467]"><span className="tabular-nums text-[#98A2B3] mr-1">{t}</span>{d}</span>
-          ))}
+      {/* ── Header: who they are, status, the two things you do most ── */}
+      <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+        <div>
+          <h1 className="text-[20px] font-semibold text-[#101828]">AI team</h1>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[12px]">
+            <Pill tone={data.enabled ? '#067647' : '#B42318'} bg={data.enabled ? '#ECFDF3' : '#FEF3F2'}><Bot size={11} />{data.enabled ? (working ? `${working} working now` : 'On duty · all on standby') : 'Switched off (TEAM_ENABLED=off)'}</Pill>
+            <Pill tone={data.ai ? '#067647' : '#B54708'} bg={data.ai ? '#ECFDF3' : '#FFFAEB'}><Zap size={11} />{data.ai ? 'Gemini on' : 'Gemini off'}</Pill>
+            {!!data.waiting && <button onClick={() => { setInboxTab('approvals'); go('inbox'); }}><Pill tone="#B54708" bg="#FFFAEB"><Inbox size={11} />{data.waiting} waiting for your OK</Pill></button>}
+          </div>
         </div>
-      </section>
-
-      {/* ── Overview ─────────────────────────────────────────────── */}
-      <section className="mb-8">
-        <SectionTitle title="Overview" hint="Where the company stands right now, from the live database."
-          right={(
-            <div className="flex flex-wrap items-center gap-2 text-[12px]">
-              <Pill tone={data.enabled ? '#067647' : '#B42318'} bg={data.enabled ? '#ECFDF3' : '#FEF3F2'}><Bot size={11} />{data.enabled ? `On duty 24/7 · ${working ? `${working} working now` : 'all on standby'}` : 'Team switched off (TEAM_ENABLED=off)'}</Pill>
-              <Pill tone={data.ai ? '#067647' : '#B54708'} bg={data.ai ? '#ECFDF3' : '#FFFAEB'}><Zap size={11} />{data.ai ? 'Gemini on' : 'Gemini off'}</Pill>
-              {!!data.waiting && <button onClick={() => setTab('approvals')}><Pill tone="#B54708" bg="#FFFAEB"><Inbox size={11} />{data.waiting} waiting for your OK</Pill></button>}
-            </div>
-          )} />
-        <Metrics m={data.metrics} />
-      </section>
-
-
-      {/* ── Talk to the team ─────────────────────────────────────── */}
-      <section className="mb-8">
-        <SectionTitle title="Talk to the team" hint="An instruction to one agent or everyone. Act on it now, or it's raised at the next standup." />
-        <div className="glass-card p-3 flex flex-col sm:flex-row gap-2 sm:items-center">
-          <select className="input-field sm:!w-44 text-[13px]" value={say.to} onChange={(e) => setSay((s) => ({ ...s, to: e.target.value }))}>
-            <option value="team">The whole team</option>
-            {agents.map((a) => <option key={a.key} value={a.key}>{a.name} · {a.role}</option>)}
-          </select>
-          <input className="input-field flex-1 text-[13px]" placeholder="e.g. “Focus on facility managers in Lekki this week”" value={say.text}
-            onChange={(e) => setSay((s) => ({ ...s, text: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') send(); }} />
-          <label className="inline-flex items-center gap-1.5 text-[12px] text-[#475467] whitespace-nowrap">
-            <input type="checkbox" className="accent-[#059669]" checked={say.now} onChange={(e) => setSay((s) => ({ ...s, now: e.target.checked }))} /> Act on it now
-          </label>
-          <button className="btn-primary px-3 py-2 rounded-lg text-[13px] inline-flex items-center gap-1.5 justify-center disabled:opacity-50" disabled={sending || !say.text.trim()} onClick={send}>{sending ? <Spinner size={14} /> : <Send size={14} />} Send</button>
+        <div className="flex flex-wrap gap-2">
+          <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-[#344054] bg-white hover:bg-[#F9FAFB] inline-flex items-center gap-1.5" style={{ border: '1px solid #D0D5DD' }} onClick={() => go('tasks')}><Plus size={14} /> Give a task</button>
+          <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-white inline-flex items-center gap-1.5 hover:brightness-110" style={{ background: '#12B76A', boxShadow: '0 4px 14px rgba(18,183,106,.35)' }} onClick={() => navigate('/team/call')}><Phone size={14} /> Call the team</button>
         </div>
-      </section>
-
-      {/* ── Team memory ──────────────────────────────────────────── */}
-      <section className="mb-8">
-        <SectionTitle title="What the team remembers" hint="Standing rules and lessons every agent reads before it thinks: your instructions, decisions from calls and Funmi's lessons. Remove anything that's no longer true." />
-        <Memory agents={agents} />
-      </section>
-
-      {/* ── Work ─────────────────────────────────────────────────── */}
-      <section>
-        <SectionTitle title="Work" hint="Everything the team does, writes and needs from you." />
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div className="tabs">
-          <button className="tab inline-flex items-center gap-1.5" style={tabStyle('feed')} onClick={() => setTab('feed')}><Activity size={13} /> Live feed</button>
-          <button className="tab inline-flex items-center gap-1.5" style={tabStyle('approvals')} onClick={() => setTab('approvals')}><Inbox size={13} /> Needs your OK{approvals.length ? ` · ${approvals.length}` : ''}</button>
-          <button className="tab inline-flex items-center gap-1.5" style={tabStyle('emails')} onClick={() => setTab('emails')}><Mail size={13} /> Emails</button>
-          <button className="tab inline-flex items-center gap-1.5" style={tabStyle('comments')} onClick={() => setTab('comments')}><MessageCircle size={13} /> Comments</button>
-          <button className="tab inline-flex items-center gap-1.5" style={tabStyle('tasks')} onClick={() => setTab('tasks')}><ListChecks size={13} /> Tasks</button>
-          <button className="tab inline-flex items-center gap-1.5" style={tabStyle('reports')} onClick={() => setTab('reports')}><FileText size={13} /> Reports &amp; standups</button>
-        </div>
-        <button className="btn-ghost px-2.5 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1" onClick={() => { load(); loadTab(); }}><RefreshCw size={13} /> Refresh</button>
       </div>
 
-      {tab === 'feed' && <Feed items={feed} agents={agents} filter={filter} setFilter={setFilter} onTask={setTaskOpen} />}
-      {tab === 'emails' && <EmailsTab agents={agents} onGoApprove={() => setTab('approvals')} />}
-      {tab === 'comments' && <CommentsTab />}
+      <div className="tabs mb-5 overflow-x-auto">
+        {SECTIONS.map(({ key, label, icon: Icon }) => (
+          <button key={key} className="tab inline-flex items-center gap-1.5 whitespace-nowrap" style={tabStyle(section === key)} onClick={() => go(key)}>
+            <Icon size={13} /> {label}
+            {key === 'inbox' && !!approvals.length && <span className="ml-0.5 rounded-full px-1.5 text-[10.5px] font-bold text-white" style={{ background: '#F79009' }}>{approvals.length}</span>}
+            {key === 'tasks' && !!openMine && <span className="ml-0.5 rounded-full px-1.5 text-[10.5px] font-bold text-white" style={{ background: '#175CD3' }}>{openMine}</span>}
+          </button>
+        ))}
+      </div>
+
+      {/* ── Overview: the floor, the numbers, what's happening ─────── */}
+      {section === 'overview' && (
+        <>
+          <section className="mb-8">
+            <Office agents={agents} metrics={data.metrics} pulses={pulses} feed={feed} connected={connected} onOpen={setDept}
+              description={`Six AI agents working around the clock. Morning report at ${data.schedule.morning}, standup at ${data.schedule.standup} (Lagos). Tap a desk to see that agent's work.`}
+              actions={(
+                <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-[#344054] bg-white hover:bg-[#F9FAFB] inline-flex items-center gap-1.5 disabled:opacity-50" style={{ border: '1px solid #D0D5DD' }} disabled={!!holding} onClick={() => hold('morning')}>{holding === 'morning' ? <Spinner size={14} /> : <Sunrise size={14} />} Morning report now</button>
+              )} />
+          </section>
+          <section className="mb-8">
+            <SectionTitle title="The numbers" hint="Where the company stands right now, from the live database." />
+            <Metrics m={data.metrics} />
+          </section>
+          <section>
+            <SectionTitle title="Live feed" hint="Every step the team takes, as it happens." />
+            <Feed items={feed} agents={agents} filter={filter} setFilter={setFilter} onTask={setTaskOpen} />
+          </section>
+        </>
+      )}
+
+      {/* ── Tasks: give work, follow it ─────────────────────────────── */}
+      {section === 'tasks' && (
+        <>
+          <section className="mb-8">
+            <SectionTitle title="Give a task" hint="Tell one agent or the whole team what to do. It starts straight away." />
+            <GiveTask agents={agents} onGiven={loadTab} />
+          </section>
+          <section className="mb-8">
+            <SectionTitle title="Tasks you gave" hint="Follow them to done. Tap one for the report." />
+            <TaskList rows={minePaged.rows} agentOf={agentOf} onOpen={setTaskOpen} empty="Nothing yet. Give the team a task above." />
+            <Pager paged={minePaged} label="tasks" />
+          </section>
+          <section>
+            <SectionTitle title="Everything the team is doing" hint="Scheduled work, tasks from calls and handoffs between agents." />
+            <div className="flex flex-wrap gap-1.5 mb-3">
+              {[['', 'All'], ['running', 'Working'], ['queued', 'Queued'], ['done', 'Done'], ['needs_approval', 'Needs your OK'], ['failed', 'Failed']].map(([k, l]) => (
+                <button key={k || 'all'} onClick={() => setTaskFilter(k)} className="rounded-full px-3 py-1 text-[12px] font-medium"
+                  style={taskFilter === k ? { background: '#101828', color: '#fff' } : { background: '#fff', color: '#475467', border: '1px solid #EAECF0' }}>{l} · {k ? tasks.filter((t) => t.status === k).length : tasks.length}</button>
+              ))}
+            </div>
+            <TaskList rows={tasksPaged.rows} agentOf={agentOf} onOpen={setTaskOpen} empty={`No tasks${taskFilter ? ' with this status' : ''}.`} />
+            <Pager paged={tasksPaged} label="tasks" />
+          </section>
+        </>
+      )}
+
+      {/* ── Inbox: what needs you ───────────────────────────────────── */}
+      {section === 'inbox' && (
+        <>
+          <div className="flex flex-wrap gap-1.5 mb-4">
+            {[['approvals', `Needs your OK${approvals.length ? ` · ${approvals.length}` : ''}`, Inbox], ['emails', 'Emails', Mail], ['comments', 'Comments', MessageCircle]].map(([k, l, Icon]) => (
+              <button key={k} onClick={() => setInboxTab(k)} className="rounded-full px-3 py-1.5 text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                style={inboxTab === k ? { background: '#101828', color: '#fff' } : { background: '#fff', color: '#475467', border: '1px solid #EAECF0' }}><Icon size={13} /> {l}</button>
+            ))}
+          </div>
+          {inboxTab === 'approvals' && (
+            <div className="space-y-3">
+              {approvals.length ? approvalsPaged.rows.map((t) => <Approval key={t._id} task={t} agents={agents} agent={agentOf[t.agent] || { name: t.agent, color: '#98A2B3', role: '' }} onDone={() => { load(); }} />)
+                : <p className="glass-card px-4 py-10 text-center text-[13px] text-[#667085]">Nothing waiting. Emails Funmi isn't sure about (or every email, for an agent off autopilot) show up here.</p>}
+              <Pager paged={approvalsPaged} label="batches" />
+            </div>
+          )}
+          {inboxTab === 'emails' && <EmailsTab agents={agents} onGoApprove={() => setInboxTab('approvals')} />}
+          {inboxTab === 'comments' && <CommentsTab />}
+        </>
+      )}
+
+      {/* ── Reports ─────────────────────────────────────────────────── */}
+      {section === 'reports' && (
+        <section>
+          <SectionTitle title="Reports & standups" hint={`Morning report at ${data.schedule.morning}, standup at ${data.schedule.standup} (Lagos).`}
+            right={<button className="btn-ghost px-2.5 py-1.5 rounded-lg text-[12px] inline-flex items-center gap-1 disabled:opacity-50" disabled={!!holding} onClick={() => hold('morning')}>{holding === 'morning' ? <Spinner size={13} /> : <Sunrise size={13} />} Morning report now</button>} />
+          <div className="space-y-3">
+            {reports.length ? reportsPaged.rows.map((r) => <Report key={r._id} r={r} agents={agents} />)
+              : <p className="glass-card px-4 py-10 text-center text-[13px] text-[#667085]">The first morning report comes at {data.schedule.morning} and the first standup at {data.schedule.standup}. Or hold one now.</p>}
+            <Pager paged={reportsPaged} label="reports" />
+          </div>
+        </section>
+      )}
+
+      {/* ── Memory: standing rules ──────────────────────────────────── */}
+      {section === 'memory' && (
+        <section>
+          <SectionTitle title="What the team remembers" hint="Standing rules every agent reads before it thinks: yours, decisions from calls and Funmi's lessons. For one-off work, give a task instead." />
+          <Rule agents={agents} onSaved={() => setMemVersion((v) => v + 1)} />
+          <Memory key={memVersion} agents={agents} />
+        </section>
+      )}
+
       {dept && agentOf[dept] && (
         <Department agent={agentOf[dept]} version={version} onClose={() => setDept(null)} onTask={setTaskOpen}
           onRun={async (a, j) => { await aiTeamAPI.run(a.key, j.key); toast.success(`${a.name} is on it: ${j.title}`); load(); }}
           onPause={pause} onAutopilot={autopilot} />
       )}
       {taskOpen && <TaskDetail id={taskOpen} agents={agents} onClose={() => setTaskOpen(null)} />}
-
-      {tab === 'approvals' && (
-        <div className="space-y-3">
-          {approvals.length ? approvalsPaged.rows.map((t) => <Approval key={t._id} task={t} agents={agents} agent={agentOf[t.agent] || { name: t.agent, color: '#98A2B3', role: '' }} onDone={() => { load(); }} />)
-            : <p className="glass-card px-4 py-10 text-center text-[13px] text-[#667085]">Nothing waiting. Emails Funmi isn't sure about (or every email, for an agent off autopilot) show up here.</p>}
-          <Pager paged={approvalsPaged} label="batches" />
-        </div>
-      )}
-
-      {tab === 'tasks' && (
-        <div>
-        <div className="flex flex-wrap gap-1.5 mb-3">
-          {[['', 'All'], ['running', 'Working'], ['queued', 'Queued'], ['done', 'Done'], ['needs_approval', 'Needs your OK'], ['failed', 'Failed']].map(([k, l]) => (
-            <button key={k || 'all'} onClick={() => setTaskFilter(k)} className="rounded-full px-3 py-1 text-[12px] font-medium"
-              style={taskFilter === k ? { background: '#101828', color: '#fff' } : { background: '#fff', color: '#475467', border: '1px solid #EAECF0' }}>{l} · {k ? tasks.filter((t) => t.status === k).length : tasks.length}</button>
-          ))}
-        </div>
-        <div className="glass-card overflow-x-auto">
-          <table className="w-full text-[12.5px]">
-            <thead><tr className="text-left text-[11.5px] text-[#667085]" style={{ background: '#F9FAFB' }}>
-              <th className="px-4 py-2 font-medium">Agent</th><th className="px-4 py-2 font-medium">Task</th><th className="px-4 py-2 font-medium">From</th><th className="px-4 py-2 font-medium">Status</th><th className="px-4 py-2 font-medium">When</th>
-            </tr></thead>
-            <tbody>
-              {tasksPaged.rows.map((t) => {
-                const a = agentOf[t.agent] || { name: t.agent, color: '#98A2B3' };
-                const [label, tone, bg] = TASK_STATUS[t.status] || TASK_STATUS.queued;
-                return (
-                  <tr key={t._id} className="border-t border-[#F2F4F7] align-top cursor-pointer hover:bg-[#F9FAFB]" onClick={() => setTaskOpen(t._id)}>
-                    <td className="px-4 py-2.5"><span className="inline-flex items-center gap-2"><Avatar agent={a} size={22} /><span className="font-medium text-[#101828]">{a.name}</span></span></td>
-                    <td className="px-4 py-2.5 text-[#344054]"><p className="font-medium">{t.title}</p>{(t.summary || t.error) && <p className={t.error ? 'text-[#B42318]' : 'text-[#667085]'}>{t.error || t.summary}</p>}</td>
-                    <td className="px-4 py-2.5 text-[#667085] capitalize">{t.source === 'admin' ? 'you' : t.source === 'agent' ? 'teammate' : t.source}</td>
-                    <td className="px-4 py-2.5"><Pill tone={tone} bg={bg}>{label}</Pill></td>
-                    <td className="px-4 py-2.5 text-[#667085] whitespace-nowrap">{ago(t.finishedAt || t.startedAt || t.createdAt)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          {!shownTasks.length && <p className="px-4 py-10 text-center text-[13px] text-[#667085]">No tasks{taskFilter ? ' with this status' : ''}.</p>}
-        </div>
-        <Pager paged={tasksPaged} label="tasks" />
-        </div>
-      )}
-
-      {tab === 'reports' && (
-        <div className="space-y-3">
-          {reports.length ? reportsPaged.rows.map((r) => <Report key={r._id} r={r} agents={agents} />)
-            : <p className="glass-card px-4 py-10 text-center text-[13px] text-[#667085]">The first morning report comes at {data.schedule.morning} and the first standup at {data.schedule.standup}. Or hold one now.</p>}
-          <Pager paged={reportsPaged} label="reports" />
-        </div>
-      )}
-      </section>
     </div>
   );
 }

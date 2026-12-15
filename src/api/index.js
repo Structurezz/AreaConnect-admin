@@ -302,6 +302,7 @@ export const aiTeamAPI = {
   reject:    (id)               => api.post(`/ai-team/tasks/${id}/reject`),
   run:       (agent, job, input) => api.post('/ai-team/run', { agent, job, input }),
   instruct:  (data)             => api.post('/ai-team/instruct', data),
+  assign:    (data)             => api.post('/ai-team/assign', data, { timeout: 90_000 }),
   reports:   (params = {})      => api.get('/ai-team/reports', { params }),
   meeting:   (kind)             => api.post(`/ai-team/meetings/${kind}`),
   settings:  (data)             => api.patch('/ai-team/settings', data),
