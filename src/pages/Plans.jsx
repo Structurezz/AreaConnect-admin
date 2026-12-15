@@ -231,6 +231,166 @@ function SectionLabel({ children }) {
   return <p className="text-[11px] font-semibold uppercase tracking-wide text-[#98A2B3] mb-3">{children}</p>;
 }
 
+/* ── Sector pricing (schools, campuses, hotels, hospitals, industrial) ──── */
+// The server's utils/sectorPricing table. Estates use the plans above.
+// Changes apply to new sign-ups and upgrades within a minute; existing
+// subscriptions keep their agreed price. The landing site's copy is separate.
+const SECTOR_META = {
+  school: { label: 'Schools', unit: 'students', color: '#F59E0B' },
+  university: { label: 'Universities', unit: 'students', color: '#6366F1' },
+  hotel: { label: 'Hotels', unit: 'rooms', color: '#0EA5E9' },
+  hospital: { label: 'Hospitals', unit: 'beds', color: '#EF4444' },
+  industrial: { label: 'Industrial sites', unit: 'staff', color: '#475467' },
+};
+
+function NairaInput({ value, onChange, placeholder }) {
+  return (
+    <div className="relative">
+      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[12px] text-[#98A2B3]">₦</span>
+      <input type="number" min="0" className="input-field tabular-nums !pl-6" value={value ?? ''} placeholder={placeholder}
+        onChange={e => onChange(e.target.value === '' ? null : Math.max(0, parseInt(e.target.value, 10) || 0))} />
+    </div>
+  );
+}
+
+function SectorPricing() {
+  const [table, setTable] = useState(null);
+  const [defaults, setDefaults] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [dirty, setDirty] = useState(false);
+
+  const load = async () => {
+    try {
+      const { data } = await planAPI.getSectorPricing();
+      setTable(data.data.sectors);
+      setDefaults(data.data.defaults);
+      setDirty(false);
+    } catch { toast.error('Failed to load sector pricing'); }
+  };
+  useEffect(() => { load(); }, []);
+
+  const edit = (type, fn) => {
+    setTable(prev => {
+      const copy = JSON.parse(JSON.stringify(prev));
+      fn(copy[type]);
+      return copy;
+    });
+    setDirty(true);
+  };
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const { data } = await planAPI.updateSectorPricing(table);
+      setTable(data.data.sectors);
+      setDirty(false);
+      toast.success('Sector pricing saved');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Failed to save');
+    } finally { setSaving(false); }
+  };
+
+  const resetSector = (type) => {
+    setTable(prev => ({ ...prev, [type]: JSON.parse(JSON.stringify(defaults[type])) }));
+    setDirty(true);
+  };
+
+  if (!table) return <div className="skeleton h-[260px] rounded-xl mt-8" />;
+
+  return (
+    <div className="mt-10">
+      <div className="flex items-end justify-between gap-3 mb-4 flex-wrap">
+        <div>
+          <h2 className="text-[16px] font-semibold text-[#101828]">Sector pricing</h2>
+          <p className="text-[13px] text-[#475467] mt-0.5">
+            What schools, campuses, hotels, hospitals and industrial sites pay. Estates use the plans above.
+            Set a price to 0 to make it free. Changes apply to new sign-ups and upgrades; existing customers keep their price.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          {dirty && <button onClick={load} className="btn-outline">Discard</button>}
+          <button onClick={save} disabled={!dirty || saving} className="btn-primary">{saving ? 'Saving...' : 'Save sector pricing'}</button>
+        </div>
+      </div>
+
+      <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-4 items-start">
+        {Object.entries(SECTOR_META).map(([type, meta]) => {
+          const s = table[type];
+          if (!s) return null;
+          const allFree = s.tiers && s.tiers.every(t => !t.monthly);
+          return (
+            <div key={type} className="card p-5">
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ background: meta.color }} />
+                  <span className="text-[14px] font-semibold text-[#101828]">{meta.label}</span>
+                  {allFree && <span className="text-[10.5px] font-semibold px-1.5 py-0.5 rounded-full bg-[#ECFDF3] text-[#067647]">Free</span>}
+                </div>
+                <button onClick={() => resetSector(type)} className="text-[12px] text-[#98A2B3] hover:text-[#101828]">Reset</button>
+              </div>
+
+              {s.tiers ? (
+                <div className="space-y-3">
+                  {s.tiers.map((t, i) => (
+                    <div key={t.key} className="rounded-lg border border-[#EAECF0] p-3">
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <input className="input-field !py-1 text-[13px] font-medium" value={t.name}
+                          onChange={e => edit(type, x => { x.tiers[i].name = e.target.value; })} />
+                        <span className={`text-[12px] font-semibold whitespace-nowrap ${t.monthly ? 'text-[#101828]' : 'text-[#067647]'}`}>{fmt(t.monthly || 0)}{t.monthly ? '/mo' : ''}</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="field-label">Monthly price</label>
+                          <NairaInput value={t.monthly} onChange={v => edit(type, x => { x.tiers[i].monthly = v ?? 0; })} />
+                        </div>
+                        <div>
+                          <label className="field-label">Up to ({meta.unit})</label>
+                          <input type="number" min="0" className="input-field tabular-nums" placeholder="Any size"
+                            value={t.maxSize ?? ''}
+                            onChange={e => edit(type, x => { x.tiers[i].maxSize = e.target.value === '' ? null : parseInt(e.target.value, 10) || 0; })} />
+                        </div>
+                      </div>
+                      <div className="mt-2">
+                        <label className="field-label">Note shown to customers</label>
+                        <input className="input-field text-[12.5px]" value={t.note || ''}
+                          onChange={e => edit(type, x => { x.tiers[i].note = e.target.value; })} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : s.perUnitYear != null ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="field-label">Per student / year</label>
+                    <NairaInput value={s.perUnitYear} onChange={v => edit(type, x => { x.perUnitYear = v ?? 0; })} />
+                  </div>
+                  <div>
+                    <label className="field-label">Minimum / year</label>
+                    <NairaInput value={s.minYear} onChange={v => edit(type, x => { x.minYear = v ?? 0; })} />
+                  </div>
+                  <p className="col-span-2 field-hint">Billed yearly. 1,000 students = {fmt(Math.max(s.minYear || 0, (s.perUnitYear || 0) * 1000))}/yr.</p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="field-label">Per {s.unit} / month</label>
+                    <NairaInput value={s.perUnitMonth} onChange={v => edit(type, x => { x.perUnitMonth = v ?? 0; })} />
+                  </div>
+                  <div>
+                    <label className="field-label">Minimum / month</label>
+                    <NairaInput value={s.minMonth} onChange={v => edit(type, x => { x.minMonth = v ?? 0; })} />
+                  </div>
+                  <p className="col-span-2 field-hint">100 {meta.unit} = {fmt(Math.max(s.minMonth || 0, (s.perUnitMonth || 0) * 100))}/mo. Annual billing is 20% off.</p>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 const BLANK_PLAN = {
   name: '', slug: '', description: '', color: '#3B82F6', badge: '',
   price: { monthly: 0, annual: 0, perResident: 0 },
@@ -323,6 +483,8 @@ export default function Plans() {
           {plans.map(p => <PlanCard key={p._id} plan={p} onEdit={openEdit} />)}
         </div>
       )}
+
+      <SectorPricing />
 
       {/* Edit / Create drawer */}
       {editing && (
