@@ -139,6 +139,12 @@ function Transcript({ lines, who, endRef }) {
   );
 }
 
+// Quick prompts before the conversation has given the team anything to go on.
+const START_PROMPTS = {
+  debate: ['Fastest way to 5 paying estates this month?', 'Facility managers or residents\' associations first?', 'What should we stop doing right now?'],
+  ask: ['How are we doing against the goal?', 'What should I personally do today?'],
+};
+
 export default function TeamCall() {
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -149,6 +155,10 @@ export default function TeamCall() {
   const [past, setPast] = useState([]);
   const [review, setReview] = useState(null);
   const [call, setCall] = useState(null);
+  // Quick prompts follow the conversation: each turn the team suggests what
+  // to ask or argue next (server call.js setPrompts); these until then.
+  const [prompts, setPrompts] = useState(START_PROMPTS);
+  const takePrompts = (c) => { if (c?.prompts?.debate?.length || c?.prompts?.ask?.length) setPrompts({ debate: c.prompts.debate || [], ask: c.prompts.ask || [] }); };
   const [joining, setJoining] = useState(false);
   const [shown, setShown] = useState([]);
   const [proposals, setProposals] = useState([]);
@@ -262,6 +272,7 @@ export default function TeamCall() {
       const { data } = await aiTeamAPI.joinCall(fresh, members?.length ? members : undefined, topic.trim() || undefined);
       setTopic('');
       setCall(data.call); setProposals(data.call.proposals || []); setDecisions(data.call.decisions || []); setShown([]);
+      setPrompts(START_PROMPTS); takePrompts(data.call);
       setAutoRun(Boolean(data.call.chair) && data.call.agenda?.some((x) => !x.done));
       if (data.rejoined) { setShown(data.call.transcript); toast('Rejoined the call in progress'); } else enqueue(data.call.transcript);
     } catch (e) { toast.error(errMsg(e)); } finally { setJoining(false); }
@@ -278,6 +289,7 @@ export default function TeamCall() {
     try {
       const { data } = await aiTeamAPI.callSay(call._id, text, to);
       setProposals(data.call.proposals || []);
+      takePrompts(data.call);
       if (data.proposals?.length) toast.success(`${data.proposals.length} task${data.proposals.length === 1 ? '' : 's'} logged`);
       enqueue(data.lines);
     } catch (e) { toast.error(errMsg(e)); } finally { setThinking(false); }
@@ -295,6 +307,7 @@ export default function TeamCall() {
     try {
       const { data } = await aiTeamAPI.callDebate(call._id, topic);
       setCall((c) => ({ ...c, members: data.call.members }));
+      takePrompts(data.call);
       setProposals(data.call.proposals || []);
       setDecisions(data.call.decisions || []);
       enqueue(data.lines);
@@ -382,6 +395,7 @@ export default function TeamCall() {
       setCall((c) => ({ ...c, agenda: data.call.agenda }));
       setProposals(data.call.proposals || []);
       setDecisions(data.call.decisions || []);
+      takePrompts(data.call);
       if (data.lines?.length) { fails.current = 0; enqueue(data.lines); } else if (++fails.current >= 3) { setAutoRun(false); toast('The meeting paused. Press “Let Bayo run it” to carry on.'); }
       if (data.started) toast.success(`${who(call.chair || 'bayo').name} put ${data.started} task${data.started === 1 ? '' : 's'} to work`);
       if (data.done) { setAutoRun(false); setClosing(true); }
@@ -575,10 +589,10 @@ export default function TeamCall() {
           )}
           {live && (
             <div className="mt-2.5 flex flex-wrap gap-1.5 justify-center">
-              {['Fastest way to 5 paying estates this month?', 'Facility managers or residents\' associations first?', 'What should we stop doing right now?'].map((q) => (
+              {prompts.debate.map((q) => (
                 <button key={q} disabled={thinking} onClick={() => debate(q)} className="rounded-full px-3 py-1 text-[11.5px] text-[#FDA29B] hover:text-white disabled:opacity-40 inline-flex items-center gap-1" style={{ border: '1px solid rgba(240,68,56,.35)' }}><Swords size={11} /> {q}</button>
               ))}
-              {['How are we doing against the goal?', 'What should I personally do today?'].map((q) => (
+              {prompts.ask.map((q) => (
                 <button key={q} disabled={thinking} onClick={() => send(q)} className="rounded-full px-3 py-1 text-[11.5px] text-white/75 hover:text-white disabled:opacity-40" style={{ border: '1px solid rgba(255,255,255,.14)' }}>{q}</button>
               ))}
             </div>
