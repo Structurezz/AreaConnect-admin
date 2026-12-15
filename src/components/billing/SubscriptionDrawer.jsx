@@ -60,7 +60,8 @@ export default function SubscriptionDrawer({ sub, compLive, onEdit, onGrantComp,
   const st = STATUS[sub.status] || STATUS.expired;
   const price = sub.cycle === 'annual' ? plan?.price?.annual : plan?.price?.monthly;
   const perMember = plan?.price?.perResident || 0;
-  const billed = sub.billingModel === 'per_resident' ? perMember * (sub.residentCount || 0) : price;
+  // Sector-priced sites (school, campus, hotel, hospital, industrial) pay the price they agreed.
+  const billed = sub.free ? 0 : sub.agreedAmount != null ? sub.agreedAmount : sub.billingModel === 'per_resident' ? perMember * (sub.residentCount || 0) : price;
   const monthly = billed ? Math.round(sub.cycle === 'annual' && sub.billingModel !== 'per_resident' ? billed / 12 : billed) : 0;
   const auth = sub.paystackAuth || {};
   const trialLeft = sub.status === 'trial' && sub.trialEndsAt ? differenceInCalendarDays(new Date(sub.trialEndsAt), new Date()) : null;
@@ -114,7 +115,7 @@ export default function SubscriptionDrawer({ sub, compLive, onEdit, onGrantComp,
         <Rows rows={[
           ['Plan', plan && <span className="inline-flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: plan.color || '#98A2B3' }} />{plan.name}</span>],
           ['Cycle', <span className="capitalize">{sub.cycle}</span>],
-          ['Billing model', sub.billingModel === 'per_resident' ? `Per ${T.member.toLowerCase()}` : 'Flat fee'],
+          ['Billing model', sub.free ? 'Free (schools\' Starter)' : sub.agreedAmount != null ? `Priced for its sector and size${estate?.site?.size ? ` (${estate.site.size.toLocaleString()})` : ''}` : sub.billingModel === 'per_resident' ? `Per ${T.member.toLowerCase()}` : 'Flat fee'],
           ['Plan price', price != null && `${naira(price)} / ${sub.cycle === 'annual' ? 'year' : 'month'}`],
           ['Per member', sub.billingModel === 'per_resident' && `${naira(perMember)} × ${sub.residentCount || 0} ${T.members.toLowerCase()}`],
           ['Billed each cycle', !compLive && billed != null && naira(billed)],
