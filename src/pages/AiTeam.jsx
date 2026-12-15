@@ -11,7 +11,7 @@ import toast from 'react-hot-toast';
 import { aiTeamAPI } from '../api';
 import Spinner from '../components/ui/Spinner';
 
-// Admin → AI team: six AI agents (server services/team) working around the
+// Admin → AI team: seven AI agents (server services/team) working around the
 // clock on visibility: social, sales, content, growth, customer success and
 // quality (Funmi checks every email before it goes out).
 // Live status and feed, emails waiting for your OK, the morning report and
@@ -721,7 +721,7 @@ export default function AiTeam() {
         <>
           <section className="mb-8">
             <Office agents={agents} metrics={data.metrics} pulses={pulses} feed={feed} connected={connected} onOpen={setDept}
-              description={`Six AI agents working around the clock. Morning report at ${data.schedule.morning}, standup at ${data.schedule.standup} (Lagos). Tap a desk to see that agent's work.`}
+              description={`Seven AI agents working around the clock. Morning report at ${data.schedule.morning}, standup at ${data.schedule.standup} (Lagos). Tap a desk to see that agent's work.`}
               actions={(
                 <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-[#344054] bg-white hover:bg-[#F9FAFB] inline-flex items-center gap-1.5 disabled:opacity-50" style={{ border: '1px solid #D0D5DD' }} disabled={!!holding} onClick={() => hold('morning')}>{holding === 'morning' ? <Spinner size={14} /> : <Sunrise size={14} />} Morning report now</button>
               )} />

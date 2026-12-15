@@ -134,7 +134,7 @@ function QualityDesk({ a, now, pulse, onOpen }) {
   );
 }
 
-const DEPT = { bayo: 'Growth HQ', kemi: 'Content', ada: 'Social', tunde: 'Sales', ngozi: 'Customers', funmi: 'Quality desk' };
+const DEPT = { bayo: 'Growth HQ', chidi: 'Marketing', kemi: 'Content', ada: 'Social', tunde: 'Sales', ngozi: 'Customers', funmi: 'Quality desk' };
 
 export default function Pipeline({ agents, metrics: m, pulses = {}, onOpen }) {
   const now = useNow(1000);
@@ -146,6 +146,7 @@ export default function Pipeline({ agents, metrics: m, pulses = {}, onOpen }) {
   const row = (vertical) => (
     <>
       <div className={vertical ? 'space-y-2' : 'flex flex-col gap-3'} style={vertical ? undefined : { flex: '0 0 22%' }}>
+        {A.chidi && <Office a={A.chidi} now={now} pulse={pulses.chidi} onOpen={onOpen} />}
         <Office a={A.kemi} now={now} pulse={pulses.kemi} onOpen={onOpen} />
         <Office a={A.ada} now={now} pulse={pulses.ada} onOpen={onOpen} />
       </div>

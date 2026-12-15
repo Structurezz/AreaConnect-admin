@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Globe, CalendarCheck, Crown, ShieldCheck, Radio } from 'lucide-react';
+import { Globe, CalendarCheck, Crown, ShieldCheck, Radio, Megaphone } from 'lucide-react';
 import Pipeline, { useNow, elapsed } from './Pipeline';
 
 // Admin → AI team → Live operations: the company as an office floor seen
@@ -15,6 +15,7 @@ import Pipeline, { useNow, elapsed } from './Pipeline';
 const W = 1200, H = 470;
 const BOX = {
   bayo:  { x: 440, y: 12,  w: 320, h: 96 },
+  chidi: { x: 20,  y: 12,  w: 380, h: 96 },
   kemi:  { x: 20,  y: 120, w: 210, h: 150 },
   ada:   { x: 20,  y: 300, w: 210, h: 150 },
   web:   { x: 290, y: 220, w: 140, h: 130 },
@@ -34,6 +35,8 @@ const PIPES = [
 ];
 // Bayo oversees every room; Funmi reviews the ones that send things out.
 const OVERSIGHT = ['M600 108 C 600 118, 125 110, 125 120', 'M600 108 C 600 170, 360 170, 360 220', 'M600 108 L602 210', 'M600 108 C 600 170, 860 170, 860 220', 'M600 108 C 600 160, 1075 160, 1075 210'];
+// Chidi (marketing) supervises Ada's social desk and lines it up with Kemi's.
+const SUPERVISE = ['M60 108 C 40 200, 40 290, 60 300', 'M210 108 L210 120'];
 const REVIEW = ['M602 360 L600 375', 'M1075 360 C 1075 400, 860 418, 760 418', 'M230 420 C 330 420, 360 418, 440 418', 'M125 270 C 125 290, 250 290, 262 340 S 380 405, 440 405'];
 
 const CSS = `
@@ -263,6 +266,28 @@ export default function Office({ agents, metrics: m, pulses = {}, feed = [], con
             </div>
           </button>
 
+          {A.chidi && (
+            <>
+              <svg className="absolute inset-0 pointer-events-none" width={W} height={H} viewBox={`0 0 ${W} ${H}`}>
+                {SUPERVISE.map((d) => <path key={d} d={d} fill="none" stroke={A.chidi.color} strokeOpacity="0.45" strokeWidth="1.5" strokeDasharray="4 4" />)}
+              </svg>
+              {SUPERVISE.map((d) => (pulses.chidi ? <span key={`${d}${pulses.chidi}`} className="of-packet" style={{ offsetPath: `path('${d}')`, background: A.chidi.color, boxShadow: `0 0 14px 2px ${A.chidi.color}`, width: 8, height: 8 }} /> : null))}
+              <button onClick={() => onOpen('chidi')} className={`rounded-2xl px-4 py-2.5 text-left flex flex-col justify-between ${A.chidi.state === 'working' ? 'of-glow' : ''}`}
+                style={{ ...at(BOX.chidi), '--c': A.chidi.color, '--c2': `${A.chidi.color}55`, background: `linear-gradient(135deg, ${A.chidi.color}14, #fff 70%)`, border: `1px solid ${A.chidi.color}66`, outline: pulses.chidi && now - pulses.chidi < 4000 ? `2px solid ${A.chidi.color}` : 'none', outlineOffset: 3 }}>
+                <div className="flex items-center gap-3">
+                  <Face a={A.chidi} size={34} working={A.chidi.state === 'working'} />
+                  <div className="min-w-0 flex-1 pl-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[9.5px] font-bold uppercase tracking-[0.12em]" style={{ color: A.chidi.color }}><Megaphone size={10} className="inline -mt-0.5 mr-1" />Marketing · supervises Ada</span>
+                      <Status a={A.chidi} now={now} />
+                    </div>
+                    <p className="text-[10.5px] text-[#344054] line-clamp-2">{A.chidi.state === 'working' ? A.chidi.current.title : A.chidi.last?.text || 'Reviews Ada\'s posts at 09:30 and 16:30'}</p>
+                  </div>
+                </div>
+                <p className="text-[10px] text-[#667085]"><b className="text-[#101828]">{A.chidi.today.done}</b> done today · sets the week's themes for Ada and Kemi</p>
+              </button>
+            </>
+          )}
           <Desk a={A.kemi} box={BOX.kemi} dept="Content" now={now} pulse={pulses.kemi} onOpen={onOpen} />
           <Desk a={A.ada} box={BOX.ada} dept="Social" now={now} pulse={pulses.ada} onOpen={onOpen} />
           <Station box={BOX.web} icon={Globe} spin title="Website" color="#38bdf8" big={m.site.visitors7} bigLabel="visitors this week"
