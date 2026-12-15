@@ -63,6 +63,31 @@ function Pill({ tone, bg, children }) {
 }
 
 // ── Numbers strip ───────────────────────────────────────────────────
+function AiCost({ u }) {
+  const n = (x) => `₦${Math.round(x || 0).toLocaleString('en-NG')}`;
+  const AREA = { team: 'Agents\' work', calls: 'Meetings', social: 'Social posts', articles: 'Articles', search: 'Web search' };
+  const max = Math.max(1, ...u.days.map((d) => d.ngn));
+  const cards = [['Today', n(u.today.ngn), `${u.today.calls || 0} AI calls`], ['This month', n(u.month.ngn), `$${u.month.usd.toFixed(2)}`], ['Month at this rate', n(u.projectedMonth.ngn), 'from the last 7 days']];
+  return (
+    <div className="glass-card p-4">
+      <div className="grid grid-cols-3 gap-3">
+        {cards.map(([label, value, sub]) => (
+          <div key={label}><div className="text-[11.5px] text-[#667085]">{label}</div><div className="text-[20px] font-semibold text-[#101828] leading-tight">{value}</div><div className="text-[11px] text-[#98A2B3]">{sub}</div></div>
+        ))}
+      </div>
+      {u.days.length > 1 && (
+        <div className="mt-4 flex items-end gap-1 h-16">
+          {u.days.map((d) => <div key={d.day} title={`${d.day}: ${n(d.ngn)}`} className="flex-1 rounded-t" style={{ height: `${Math.max(4, (d.ngn / max) * 100)}%`, background: '#A78BFA' }} />)}
+        </div>
+      )}
+      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-[#667085]">
+        {Object.entries(u.byArea).sort((a, b) => b[1] - a[1]).map(([k, v]) => <span key={k}>{AREA[k] || k}: <b className="text-[#344054]">{n(v)}</b></span>)}
+        {Object.entries(u.byModel).map(([k, v]) => <span key={k} className="text-[#98A2B3]">{k}: {n(v)}</span>)}
+      </div>
+    </div>
+  );
+}
+
 function Playbook({ p }) {
   const cols = [
     ['Works', p.wins, '#067647', '#ECFDF3'],
@@ -778,6 +803,12 @@ export default function AiTeam() {
             <SectionTitle title="The numbers" hint="Where the company stands right now, from the live database." />
             <Metrics m={data.metrics} />
           </section>
+          {data.usage && (
+            <section className="mb-8">
+              <SectionTitle title="What the AI costs" hint={`Every AI call the team makes, priced at Google's rates (₦${data.usage.rate.toLocaleString()} to the dollar). Tracking since ${data.usage.trackingSince}.`} />
+              <AiCost u={data.usage} />
+            </section>
+          )}
           {data.playbook && (
             <section className="mb-8">
               <SectionTitle title="The playbook" hint={`What our own results say, rewritten every morning at 07:00 by Bayo (last ${new Date(data.playbook.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}). Every agent reads it before they work.`} />
