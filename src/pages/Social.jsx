@@ -429,7 +429,7 @@ export default function Social() {
   return (
     <div>
       <PageHeader
-        description="Instagram and Facebook posts made from the real app screens on the landing page, 5 to 8 a day. Each is ready to review about a day ahead; anything you don't touch goes out as drafted."
+        description="Instagram and Facebook posts made from the real app screens on the landing page, 2 to 4 a day, at least 2 hours apart and never at night. Each is ready to review about a day ahead; anything you don't touch goes out as drafted."
         actions={(
           <>
             <button className="btn-outline px-3 py-2 rounded-lg text-[13px] inline-flex items-center gap-1.5" onClick={() => load()} disabled={loading}><RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh</button>
@@ -438,14 +438,28 @@ export default function Social() {
         )}
       />
 
+      {options?.pause?.until && new Date(options.pause.until) > new Date() && (
+        <div className="rounded-xl px-4 py-3 mb-4 flex flex-wrap items-start gap-3" style={{ background: '#FEF3F2', border: '1px solid #FECDCA' }}>
+          <div className="flex-1 min-w-[240px]">
+            <p className="text-[13px] font-semibold text-[#B42318]">All posting is paused until {new Date(options.pause.until).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} (Lagos)</p>
+            <p className="text-[12px] text-[#912018] mt-0.5">Instagram said: {options.pause.reason}</p>
+            <p className="text-[12px] text-[#912018] mt-1">Nothing is retried while paused. Open the Instagram app and clear any warning or security check, make sure the token is still valid, then resume. Each new block pauses for twice as long (strike {options.pause.strikes}).</p>
+          </div>
+          <button className="btn-outline px-3 py-2 rounded-lg text-[13px]" onClick={async () => {
+            if (!window.confirm('Resume posting? Only do this after clearing the warning in the Instagram app.')) return;
+            try { await socialAPI.resume(); toast.success('Posting resumed'); load({ quiet: true }); } catch (e) { toast.error(err(e)); }
+          }}>Resume posting</button>
+        </div>
+      )}
+
       {options && (
         <div className="glass-card px-4 py-3 mb-4 flex flex-wrap items-center gap-x-5 gap-y-3">
           <div>
             <p className="text-[12px] font-semibold text-[#101828]">Posts a day</p>
-            <p className="text-[11.5px] text-[#667085]">Every day mixes pictures, Reels and a blog post. Never more than {options.maxPerDay} a day.</p>
+            <p className="text-[11.5px] text-[#667085]">Every day mixes pictures, Reels and a blog post. Never more than {options.maxPerDay} a day, {options.minGapHours || 2}h apart, none between {options.quiet?.from || '22:30'} and {options.quiet?.to || '07:00'}.</p>
           </div>
           <div className="inline-flex p-0.5 rounded-lg" style={{ background: '#F2F4F7', border: '1px solid #EAECF0' }}>
-            {Array.from({ length: (options.maxPerDay || 8) - (options.minPerDay || 5) + 1 }, (_, i) => (options.minPerDay || 5) + i).map((n) => (
+            {Array.from({ length: (options.maxPerDay || 4) - (options.minPerDay || 2) + 1 }, (_, i) => (options.minPerDay || 2) + i).map((n) => (
               <button key={n} type="button" disabled={savingPerDay} onClick={() => setPerDay(n)}
                 className="w-9 py-1 rounded-md text-[13px] font-semibold disabled:opacity-60"
                 style={options.postsPerDay === n ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.08)' } : { color: '#667085' }}>{n}</button>
@@ -453,7 +467,7 @@ export default function Social() {
           </div>
           <div className="ml-auto text-right">
             <p className="text-[18px] leading-none font-semibold text-[#101828]">{options.postedToday ?? 0}<span className="text-[12px] font-medium text-[#98A2B3]"> / {options.maxPerDay} today</span></p>
-            <p className="text-[11px] text-[#667085] mt-1">Lagos time</p>
+            <p className="text-[11px] text-[#667085] mt-1 max-w-[260px]">{options.guard && !options.guard.ok && !options.pause?.until ? options.guard.why.split('.')[0] : 'Lagos time'}</p>
           </div>
           {!!options.plan?.length && (
             <div className="w-full flex flex-wrap items-center gap-1.5 pt-2.5" style={{ borderTop: '1px solid #F2F4F7' }}>
