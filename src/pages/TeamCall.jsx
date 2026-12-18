@@ -221,9 +221,17 @@ export default function TeamCall() {
   const audioFor = useRef(new Map()); // `${agent}|${text}` → Promise<object URL>
   const stopAudio = useRef(null);
   const lineKey = (l) => `${l.agent}|${l.text}`;
+  // A line is fetched and played a sentence or two at a time (split the same
+  // way as the server's voice.chunks), so the first words start in a couple
+  // of seconds instead of after the whole line is made.
+  const chunks = (text) => (String(text).match(/[^.!?]+[.!?]*\s*/g) || [String(text)]).reduce((acc, x) => {
+    if (acc.length && (acc[acc.length - 1] + x).length < 90) acc[acc.length - 1] += x; else acc.push(x);
+    return acc;
+  }, []).map((x) => x.trim()).filter(Boolean);
+  const piecesOf = (l) => chunks(l.text).map((text) => ({ agent: l.agent, text }));
   const prefetch = (lines) => {
-    for (const l of lines) {
-      if (!l?.text || l.agent === 'you' || audioFor.current.has(lineKey(l))) continue;
+    for (const l of lines.flatMap((x) => (x?.text && x.agent !== 'you' ? piecesOf(x) : []))) {
+      if (audioFor.current.has(lineKey(l))) continue;
       const pr = aiTeamAPI.callVoice(l.agent, l.text).then(({ data }) => URL.createObjectURL(data));
       pr.catch(() => audioFor.current.delete(lineKey(l)));
       audioFor.current.set(lineKey(l), pr);
@@ -244,12 +252,25 @@ export default function TeamCall() {
     audioFor.current.delete(lineKey(l));
     pr?.then((u) => setTimeout(() => URL.revokeObjectURL(u), 1000)).catch(() => {});
   };
-  // The agent's own voice → true once it has played, false if it couldn't.
+  // The agent's own voice, piece by piece → true once it has all played;
+  // otherwise the rest of the line (from the piece that failed) is returned
+  // for the browser's voice to say.
   const playOwnVoice = async (l) => {
+    const pieces = piecesOf(l);
+    prefetch([l]);
+    for (let i = 0; i < pieces.length; i++) {
+      const stopped = { v: false };
+      // eslint-disable-next-line no-await-in-loop
+      const ok = await playPiece(pieces[i], stopped);
+      if (stopped.v) { pieces.slice(i + 1).forEach(forget); return true; }
+      if (!ok) { pieces.slice(i).forEach(forget); return { ...l, text: pieces.slice(i).map((p) => p.text).join(' ') }; }
+    }
+    return true;
+  };
+  const playPiece = async (l, stopped) => {
     let url;
     try {
-      if (!audioFor.current.has(lineKey(l))) prefetch([l]);
-      url = await Promise.race([audioFor.current.get(lineKey(l)), new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 25_000))]);
+      url = await Promise.race([audioFor.current.get(lineKey(l)), new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 10_000))]);
     } catch { return false; }
     const el = getPlayer();
     return new Promise((resolve) => {
@@ -262,7 +283,7 @@ export default function TeamCall() {
         forget(l);
         resolve(ok);
       }
-      stopAudio.current = () => { el.pause(); finish(true); };
+      stopAudio.current = () => { el.pause(); stopped.v = true; finish(true); };
       el.onended = () => finish(true);
       el.onerror = () => finish(false);
       el.src = url;
@@ -323,9 +344,10 @@ export default function TeamCall() {
   });
   const readingTime = (l) => Math.min(9000, Math.max(1800, l.text.length * 48));
   const speakLine = async (l) => {
-    if (await playOwnVoice(l)) return;
+    const rest = await playOwnVoice(l);
+    if (rest === true) return;
     if (!voiceRef.current) return;
-    if (await browserSpeak(l)) return;
+    if (await browserSpeak(rest)) return;
     setVoiceIssue(true);
     await new Promise((r) => setTimeout(r, readingTime(l)));
   };
@@ -335,7 +357,7 @@ export default function TeamCall() {
     try {
       const chair = agents.find((a) => a.key === 'bayo') || agents[0] || { key: 'bayo', name: 'Bayo' };
       const line = { agent: chair.key, text: `This is ${chair.name}. Can you hear me clearly?` };
-      if (await playOwnVoice(line)) {
+      if ((await playOwnVoice(line)) === true) {
         setVoiceIssue(false);
         toast(`That was ${chair.name}'s own voice. If you heard nothing, check the computer's volume and output device.`, { duration: 9000 });
       } else if (await browserSpeak(line)) {
