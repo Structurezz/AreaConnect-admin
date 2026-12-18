@@ -459,7 +459,7 @@ export default function Social() {
             <p className="text-[11.5px] text-[#667085]">Every day mixes pictures, Reels and a blog post. Never more than {options.maxPerDay} a day, {options.minGapHours || 2}h apart, none between {options.quiet?.from || '22:30'} and {options.quiet?.to || '07:00'}.</p>
           </div>
           <div className="inline-flex p-0.5 rounded-lg" style={{ background: '#F2F4F7', border: '1px solid #EAECF0' }}>
-            {Array.from({ length: (options.maxPerDay || 4) - (options.minPerDay || 2) + 1 }, (_, i) => (options.minPerDay || 2) + i).map((n) => (
+            {Array.from({ length: (options.maxSlots || 4) - (options.minPerDay || 2) + 1 }, (_, i) => (options.minPerDay || 2) + i).map((n) => (
               <button key={n} type="button" disabled={savingPerDay} onClick={() => setPerDay(n)}
                 className="w-9 py-1 rounded-md text-[13px] font-semibold disabled:opacity-60"
                 style={options.postsPerDay === n ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.08)' } : { color: '#667085' }}>{n}</button>

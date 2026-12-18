@@ -36,7 +36,8 @@ const CSS = `
 .call-dial { animation: callDial .5s ease-in-out infinite; }
 `;
 
-// English system voices, Nigerian first, so each agent can sound different.
+// English system voices, Nigerian first: only used as a fallback when an
+// agent's own voice (made on the server) can't be fetched.
 function useVoices() {
   const [voices, setVoices] = useState([]);
   useEffect(() => {
@@ -147,7 +148,7 @@ const START_PROMPTS = {
 
 export default function TeamCall() {
   const navigate = useNavigate();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const [topic, setTopic] = useState('');
   const [picked, setPicked] = useState(() => (params.get('with') ? params.get('with').split(',').filter(Boolean) : null)); // null = everyone
   const [decisions, setDecisions] = useState([]);
@@ -168,7 +169,7 @@ export default function TeamCall() {
   const [to, setTo] = useState('team');
   const [draft, setDraft] = useState('');
   const [listening, setListening] = useState(false);
-  const [voiceOn, setVoiceOn] = useState(CAN_SPEAK);
+  const [voiceOn, setVoiceOn] = useState(true);
   const [panel, setPanel] = useState('transcript');
   const [deciding, setDeciding] = useState('');
   const [ending, setEnding] = useState(false);
@@ -186,58 +187,167 @@ export default function TeamCall() {
   const who = useCallback((k) => (k === 'you' ? YOU : agents.find((a) => a.key === k) || { key: k, name: k, role: '', color: '#98A2B3' }), [agents]);
   const indexOf = useCallback((k) => Math.max(0, agents.findIndex((a) => a.key === k)), [agents]);
 
+  const answered = useRef(null); // StrictMode runs the mount effect twice
+  const loadPast = () => aiTeamAPI.calls().then(({ data }) => setPast(data.items)).catch(() => {});
   useEffect(() => {
     aiTeamAPI.overview().then(({ data }) => setAgents(data.agents)).catch((e) => toast.error(errMsg(e)));
-    aiTeamAPI.calls().then(({ data }) => setPast(data.items)).catch(() => {});
-    return () => { CAN_SPEAK && window.speechSynthesis.cancel(); recRef.current?.cancel?.(); recRef.current = null; };
-  }, []);
+    loadPast();
+    // Answered from the incoming-call card (?join=<id>): pick up that call.
+    const ringId = params.get('join');
+    if (ringId && answered.current !== ringId) {
+      answered.current = ringId;
+      setParams((p) => { const n = new URLSearchParams(p); n.delete('join'); return n; }, { replace: true });
+      aiTeamAPI.answerCall(ringId).catch(() => {}).finally(() => rejoin(ringId, true));
+    }
+    return () => {
+      stopAudio.current?.(); if (CAN_SPEAK) window.speechSynthesis.cancel();
+      recRef.current?.cancel?.(); recRef.current = null;
+      audioFor.current.forEach((pr) => pr.then((u) => URL.revokeObjectURL(u)).catch(() => {}));
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }); }, [shown.length, thinking]);
 
   // ── Playback: one speaker at a time, out loud when the voice is on ──
-  // Browsers only allow speech that starts from a click, so every button that
-  // leads to the team talking calls unlockSpeech() before its first await.
-  const spoken = useRef([]); // Chrome drops utterances it garbage-collects mid-line
-  const blockedWarned = useRef(false);
-  const unlockSpeech = () => {
-    if (!CAN_SPEAK) return;
-    const ss = window.speechSynthesis;
-    ss.resume();
-    const u = new SpeechSynthesisUtterance(' ');
-    u.volume = 0;
-    ss.speak(u);
+  // Each agent speaks in their own voice, made on the server (POST
+  // /calls/voice, usually prewarmed when the line was written): fetched as
+  // soon as a line arrives, then played in order through one audio element.
+  // If a line's audio can't be fetched or played, the browser's built-in
+  // voice says it instead; if that fails too, the caption stays up and a
+  // warning shows. Browsers only allow audio that starts from a click, so
+  // every button that leads to the team talking calls unlockSpeech() first.
+  const [voiceIssue, setVoiceIssue] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const player = useRef(null);
+  const audioFor = useRef(new Map()); // `${agent}|${text}` → Promise<object URL>
+  const stopAudio = useRef(null);
+  const lineKey = (l) => `${l.agent}|${l.text}`;
+  const prefetch = (lines) => {
+    for (const l of lines) {
+      if (!l?.text || l.agent === 'you' || audioFor.current.has(lineKey(l))) continue;
+      const pr = aiTeamAPI.callVoice(l.agent, l.text).then(({ data }) => URL.createObjectURL(data));
+      pr.catch(() => audioFor.current.delete(lineKey(l)));
+      audioFor.current.set(lineKey(l), pr);
+    }
   };
-  const speakLine = (l) => new Promise((resolve) => {
+  const getPlayer = () => {
+    if (!player.current) { player.current = new Audio(); player.current.preload = 'auto'; }
+    return player.current;
+  };
+  const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YQAAAAA=';
+  const unlockSpeech = () => {
+    // Not while a line is playing through the player: that would cut it off.
+    if (!stopAudio.current) { const el = getPlayer(); el.src = SILENT; el.play().catch(() => {}); }
+    if (CAN_SPEAK) window.speechSynthesis.resume(); // a cancel() can leave Chrome paused for good
+  };
+  const forget = (l) => {
+    const pr = audioFor.current.get(lineKey(l));
+    audioFor.current.delete(lineKey(l));
+    pr?.then((u) => setTimeout(() => URL.revokeObjectURL(u), 1000)).catch(() => {});
+  };
+  // The agent's own voice → true once it has played, false if it couldn't.
+  const playOwnVoice = async (l) => {
+    let url;
+    try {
+      if (!audioFor.current.has(lineKey(l))) prefetch([l]);
+      url = await Promise.race([audioFor.current.get(lineKey(l)), new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 25_000))]);
+    } catch { return false; }
+    const el = getPlayer();
+    return new Promise((resolve) => {
+      let done = false;
+      let guard = setTimeout(() => finish(true), 90_000);
+      function finish(ok) {
+        if (done) return;
+        done = true; clearTimeout(guard);
+        el.onended = null; el.onerror = null; stopAudio.current = null;
+        forget(l);
+        resolve(ok);
+      }
+      stopAudio.current = () => { el.pause(); finish(true); };
+      el.onended = () => finish(true);
+      el.onerror = () => finish(false);
+      el.src = url;
+      el.play().then(() => {
+        // Once playing, give up only if it runs far past its length.
+        if (Number.isFinite(el.duration) && el.duration > 0) { clearTimeout(guard); guard = setTimeout(() => finish(true), (el.duration + 4) * 1000); }
+      }).catch(() => finish(false));
+    });
+  };
+  // Fallback: the browser's voice, a sentence at a time. Chrome's speech queue
+  // can wedge and never start again, so a sentence that hasn't started within
+  // 3 s clears the queue and is said once more; still nothing → give up.
+  const spoken = useRef([]); // Chrome drops utterances it garbage-collects mid-line
+  const browserSpeak = (l) => new Promise((resolve) => {
+    if (!CAN_SPEAK) { resolve(false); return; }
     const ss = window.speechSynthesis;
     const i = indexOf(l.agent);
     const vs = voicesRef.current;
-    // Chrome's online voices stop after ~15 s, so speak a sentence at a time.
     const parts = (l.text.match(/[^.!?]+[.!?]*\s*/g) || [l.text]).reduce((acc, x) => {
       if (acc.length && (acc[acc.length - 1] + x).length < 180) acc[acc.length - 1] += x; else acc.push(x);
       return acc;
     }, []).map((x) => x.trim()).filter(Boolean);
-    // Some browsers never fire onend: don't wait forever.
-    const t = setTimeout(done, Math.max(4000, l.text.length * 95));
-    let left = parts.length;
-    function done() { clearTimeout(t); spoken.current = []; resolve(); }
-    ss.resume(); // a cancel() can leave Chrome paused for good
-    spoken.current = parts.map((text) => {
-      const u = new SpeechSynthesisUtterance(text);
-      if (vs.length) { u.voice = vs[i % vs.length]; u.lang = u.voice.lang; }
-      u.pitch = PITCH[i % PITCH.length]; u.rate = RATE[i % RATE.length];
-      u.onend = () => { if (--left <= 0) done(); };
-      u.onerror = (e) => {
-        if (e.error === 'not-allowed' && !blockedWarned.current) {
-          blockedWarned.current = true;
-          toast('Your browser blocked the voices. Click the speaker icon to hear the team.');
-        }
-        if (e.error !== 'interrupted' && e.error !== 'canceled') console.warn('Team voice error:', e.error);
-        done();
-      };
-      ss.speak(u);
-      return u;
-    });
-    if (!parts.length) done();
+    if (!parts.length) { resolve(true); return; }
+    let settled = false;
+    let started = false;
+    let retried = false;
+    let startTimer = null;
+    let gen = 0; // a retry's cancel() can fire end/error on the old utterances
+    const hard = setTimeout(() => settle(true), Math.max(6000, l.text.length * 95));
+    function settle(ok) {
+      if (settled) return;
+      settled = true; clearTimeout(hard); clearTimeout(startTimer);
+      spoken.current = []; stopAudio.current = null;
+      resolve(ok);
+    }
+    const speakAll = () => {
+      ss.cancel(); ss.resume();
+      const mine = ++gen;
+      let left = parts.length;
+      spoken.current = parts.map((text) => {
+        const u = new SpeechSynthesisUtterance(text);
+        if (vs.length) { u.voice = vs[i % vs.length]; u.lang = u.voice.lang; }
+        u.pitch = PITCH[i % PITCH.length]; u.rate = RATE[i % RATE.length];
+        u.onstart = () => { if (mine === gen) started = true; };
+        u.onend = () => { if (mine === gen && --left <= 0) settle(true); };
+        u.onerror = (e) => { if (mine === gen && e.error !== 'interrupted' && e.error !== 'canceled') settle(started); };
+        ss.speak(u);
+        return u;
+      });
+      clearTimeout(startTimer);
+      startTimer = setTimeout(() => {
+        if (started || settled) return;
+        if (!retried) { retried = true; speakAll(); } else { ss.cancel(); settle(false); }
+      }, 3000);
+    };
+    stopAudio.current = () => { ss.cancel(); settle(true); };
+    speakAll();
   });
+  const readingTime = (l) => Math.min(9000, Math.max(1800, l.text.length * 48));
+  const speakLine = async (l) => {
+    if (await playOwnVoice(l)) return;
+    if (!voiceRef.current) return;
+    if (await browserSpeak(l)) return;
+    setVoiceIssue(true);
+    await new Promise((r) => setTimeout(r, readingTime(l)));
+  };
+  const testVoices = async () => {
+    setTesting(true);
+    unlockSpeech();
+    try {
+      const chair = agents.find((a) => a.key === 'bayo') || agents[0] || { key: 'bayo', name: 'Bayo' };
+      const line = { agent: chair.key, text: `This is ${chair.name}. Can you hear me clearly?` };
+      if (await playOwnVoice(line)) {
+        setVoiceIssue(false);
+        toast(`That was ${chair.name}'s own voice. If you heard nothing, check the computer's volume and output device.`, { duration: 9000 });
+      } else if (await browserSpeak(line)) {
+        setVoiceIssue(false);
+        toast(`${chair.name}'s own voice didn't load, so that was the browser's voice. The team will use it until the voice server answers.`, { duration: 9000 });
+      } else {
+        setVoiceIssue(true);
+        toast('The voices couldn\'t be played: the voice server didn\'t answer and the browser blocked its own voice. Captions still work.', { duration: 9000 });
+      }
+      if (!voiceOn) setVoiceOn(true);
+    } finally { setTesting(false); }
+  };
   const play = async () => {
     if (playing.current) return;
     playing.current = true;
@@ -246,9 +356,12 @@ export default function TeamCall() {
       setSpeaking(l.agent); setCaption(l); setShown((s) => [...s, l]);
       // eslint-disable-next-line no-await-in-loop
       await new Promise((res) => {
-        release.current = res;
-        if (voiceRef.current && CAN_SPEAK) speakLine(l).then(res);
-        else setTimeout(res, Math.min(9000, Math.max(1800, l.text.length * 48)));
+        // Never let one line hold the queue: past this, move on regardless.
+        const watchdog = setTimeout(() => { stopAudio.current?.(); res(); }, Math.max(45_000, l.text.length * 150));
+        const done = () => { clearTimeout(watchdog); res(); };
+        release.current = done;
+        if (voiceRef.current) speakLine(l).then(done);
+        else setTimeout(done, readingTime(l));
       });
       // eslint-disable-next-line no-await-in-loop
       await new Promise((r) => setTimeout(r, 250));
@@ -256,9 +369,23 @@ export default function TeamCall() {
     setSpeaking(null); setCaption(null);
     playing.current = false;
   };
-  const enqueue = (lines) => { queue.current.push(...lines); play(); };
+  // The call that's live right now: anything that comes back after Michael
+  // ended (or left) it is dropped, so an ended call stays silent.
+  const liveId = useRef(null);
+  useEffect(() => { liveId.current = call?.status === 'live' ? call._id : null; }, [call?._id, call?.status]);
+  const still = (id) => liveId.current === id;
+  const enqueue = (lines) => { if (!liveId.current || !lines?.length) return; prefetch(lines); queue.current.push(...lines); play(); };
+  // Someone dropped off, or the chair brought someone in: the tiles follow.
+  const takeRoster = (data) => {
+    if (!data?.roster) return;
+    const members = data.roster.members?.length ? data.roster.members : data.call?.members;
+    setCall((c) => (c ? { ...c, members: members || c.members, chair: data.call?.chair ?? c.chair } : c));
+    for (const k of data.roster.left || []) toast(`${who(k).name} left the call`);
+    for (const k of data.roster.joined || []) toast.success(`${who(k).name} joined the call`);
+  };
+  const stopVoice = () => { stopAudio.current?.(); if (CAN_SPEAK) window.speechSynthesis.cancel(); };
   const skip = () => {
-    if (CAN_SPEAK) window.speechSynthesis.cancel();
+    stopVoice();
     if (queue.current.length) setShown((s) => [...s, ...queue.current]);
     queue.current = [];
     release.current?.();
@@ -271,6 +398,7 @@ export default function TeamCall() {
     try {
       const { data } = await aiTeamAPI.joinCall(fresh, members?.length ? members : undefined, topic.trim() || undefined);
       setTopic('');
+      liveId.current = data.call.status === 'live' ? data.call._id : null;
       setCall(data.call); setProposals(data.call.proposals || []); setDecisions(data.call.decisions || []); setShown([]);
       setPrompts(START_PROMPTS); takePrompts(data.call);
       setAutoRun(Boolean(data.call.chair) && data.call.agenda?.some((x) => !x.done));
@@ -279,23 +407,48 @@ export default function TeamCall() {
   };
 
   // Back into a call that's still going: everything said so far, no restart.
-  const rejoin = async (id) => {
+  // answering: picking up a call an agent rang you with, so hear why they rang.
+  const rejoin = async (id, answering = false) => {
     unlockSpeech();
     setJoining(true); setReview(null);
     try {
       const { data } = await aiTeamAPI.call(id);
-      if (data.call.status !== 'live') { setReview(data.call); toast('That call has already ended'); return; }
-      setCall(data.call); setProposals(data.call.proposals || []); setDecisions(data.call.decisions || []);
-      setShown(data.call.transcript); setPrompts(START_PROMPTS); takePrompts(data.call); setTo('team');
+      const c = data.call;
+      if (c.status !== 'live') { setReview(c); toast('That call has already ended'); return; }
+      liveId.current = c._id;
+      setCall(c); setProposals(c.proposals || []); setDecisions(c.decisions || []);
+      setPrompts(START_PROMPTS); takePrompts(c); setTo('team');
       setAutoRun(false);
-      toast('Rejoined the call');
+      const transcript = c.transcript || [];
+      const last = transcript.length - 1;
+      const opening = answering && last >= 0 && transcript[last].agent !== 'you' ? [transcript[last]] : [];
+      setShown(opening.length ? transcript.slice(0, -1) : transcript);
+      enqueue(opening);
+      toast(answering ? `You joined ${who(c.calledBy || c.chair || 'bayo').name}'s call` : 'Rejoined the call');
+    } catch (e) { toast.error(errMsg(e)); } finally { setJoining(false); }
+  };
+  // Pick a finished meeting up again: the chair says what has happened since.
+  const resume = async (id) => {
+    unlockSpeech();
+    setJoining(true); setReview(null);
+    try {
+      const { data } = await aiTeamAPI.resumeCall(id);
+      const c = data.call;
+      const lines = data.lines || [];
+      liveId.current = c._id;
+      setCall(c); setProposals(c.proposals || []); setDecisions(c.decisions || []);
+      setShown((c.transcript || []).slice(0, Math.max(0, (c.transcript || []).length - lines.length)));
+      setPrompts(START_PROMPTS); takePrompts(c); setTo('team'); setAutoRun(false);
+      enqueue(lines);
+      loadPast();
     } catch (e) { toast.error(errMsg(e)); } finally { setJoining(false); }
   };
   // Step out without ending it: the team keeps the call open for you.
   const leave = () => {
     skip(); cancelMic(); setAutoRun(false);
+    liveId.current = null;
     setCall(null);
-    aiTeamAPI.calls().then(({ data }) => setPast(data.items)).catch(() => {});
+    loadPast();
     toast('You left the call. It stays open, so rejoin any time.');
   };
   const [adding, setAdding] = useState(false);
@@ -307,7 +460,9 @@ export default function TeamCall() {
     setShown((s) => [...s, { agent: 'you', to: 'team', text: `Bringing in ${who(k).name}.` }]);
     try {
       const { data } = await aiTeamAPI.callAdd(call._id, [k]);
+      if (!still(call._id)) return;
       setCall((c) => ({ ...c, members: data.call.members, chair: data.call.chair }));
+      takeRoster(data);
       takePrompts(data.call);
       enqueue(data.lines);
     } catch (e) { toast.error(errMsg(e)); } finally { setAdding(false); }
@@ -323,8 +478,10 @@ export default function TeamCall() {
     setThinking(true);
     try {
       const { data } = await aiTeamAPI.callSay(call._id, text, to);
+      if (!still(call._id)) return;
       setProposals(data.call.proposals || []);
-      takePrompts(data.call);
+      takePrompts(data.call); takeRoster(data);
+      if (data.roster?.left?.includes(to)) setTo('team');
       if (data.proposals?.length) toast.success(`${data.proposals.length} task${data.proposals.length === 1 ? '' : 's'} logged`);
       enqueue(data.lines);
     } catch (e) { toast.error(errMsg(e)); } finally { setThinking(false); }
@@ -341,7 +498,9 @@ export default function TeamCall() {
     setThinking(true);
     try {
       const { data } = await aiTeamAPI.callDebate(call._id, topic);
+      if (!still(call._id)) return;
       setCall((c) => ({ ...c, members: data.call.members }));
+      takeRoster(data);
       takePrompts(data.call);
       setProposals(data.call.proposals || []);
       setDecisions(data.call.decisions || []);
@@ -403,17 +562,18 @@ export default function TeamCall() {
     setDeciding(p._id);
     try { const { data } = await aiTeamAPI.callAction(call._id, p._id, start); setProposals(data.call.proposals); toast.success(start ? `${who(p.agent).name} is on it` : `Cancelled: ${p.title}`); } catch (e) { toast.error(errMsg(e)); } finally { setDeciding(''); }
   };
-  // quiet: the chair already closed the meeting out loud.
-  const end = async (quiet = false) => {
-    const known = shown.length + queue.current.length; // everything said so far
-    setEnding(true); setAutoRun(false); cancelMic();
-    if (!quiet) skip();
+  // Over at once: audio and mic stop, nothing more is said and anything that
+  // comes back late is dropped. The server writes the wrap-up afterwards.
+  const end = async () => {
+    const id = call._id;
+    liveId.current = null;
+    setAutoRun(false); cancelMic(); skip(); queue.current = [];
+    setCall((c) => (c ? { ...c, status: 'ended', endedAt: new Date().toISOString() } : c));
+    setEnding(true);
     try {
-      const { data } = await aiTeamAPI.endCall(call._id, quiet);
-      setProposals(data.call.proposals);
-      if (!quiet) enqueue(data.call.transcript.slice(known)); // the wrap-up
-      setCall(data.call);
-      aiTeamAPI.calls().then(({ data: d }) => setPast(d.items)).catch(() => {});
+      const { data } = await aiTeamAPI.endCall(id, true);
+      if (data?.call) { setProposals(data.call.proposals || []); setCall((c) => (c?._id === id ? { ...c, ...data.call } : c)); }
+      loadPast();
     } catch (e) { toast.error(errMsg(e)); } finally { setEnding(false); }
   };
   // ── The chair runs the meeting ──────────────────────────────────────
@@ -421,19 +581,25 @@ export default function TeamCall() {
   // takes the meeting on to the next part. Talk or type any time to cut in.
   const [autoRun, setAutoRun] = useState(false);
   const [nextBusy, setNextBusy] = useState(false);
-  const [closing, setClosing] = useState(false);
   const fails = useRef(0);
   const runNext = async () => {
     setNextBusy(true);
     try {
       const { data } = await aiTeamAPI.callNext(call._id);
+      if (!still(call._id)) return;
       setCall((c) => ({ ...c, agenda: data.call.agenda }));
+      takeRoster(data);
       setProposals(data.call.proposals || []);
       setDecisions(data.call.decisions || []);
       takePrompts(data.call);
       if (data.lines?.length) { fails.current = 0; enqueue(data.lines); } else if (++fails.current >= 3) { setAutoRun(false); toast('The meeting paused. Press “Let Bayo run it” to carry on.'); }
       if (data.started) toast.success(`${who(call.chair || 'bayo').name} put ${data.started} task${data.started === 1 ? '' : 's'} to work`);
-      if (data.done) { setAutoRun(false); setClosing(true); }
+      // Only you end the call: when the chair has been through the agenda he
+      // hands back to you and waits until you speak.
+      if (data.wrapped || data.done) {
+        setAutoRun(false);
+        if (data.wrapped) toast(`${who(call.chair || 'bayo').name} has been through the agenda. Ask anything else, or end the call when you're done.`, { duration: 6000 });
+      }
     } catch (e) {
       if (++fails.current >= 3) { setAutoRun(false); toast.error(errMsg(e)); }
     } finally { setNextBusy(false); }
@@ -441,11 +607,10 @@ export default function TeamCall() {
   const idle = call?.status === 'live' && !speaking && !thinking && !listening && !transcribing && !nextBusy && !ending && queue.current.length === 0 && !playing.current;
   useEffect(() => {
     if (!idle) return undefined;
-    if (closing) { setClosing(false); end(true); return undefined; }
     if (!autoRun) return undefined;
     const t = setTimeout(runNext, fails.current ? 4000 : 700);
     return () => clearTimeout(t);
-  }, [idle, autoRun, closing]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [idle, autoRun]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openPast = async (id) => {
     try { setReview((await aiTeamAPI.call(id)).data.call); } catch (e) { toast.error(errMsg(e)); }
@@ -499,6 +664,7 @@ export default function TeamCall() {
             {joining ? <><Phone size={16} className="call-dial" /> Calling…</> : <><Phone size={16} /> {chosen.length === agents.length ? 'Call the whole team' : chosen.length === 1 ? `Call ${chosen[0].name}` : `Call ${chosen.map((a) => a.name).join(', ')}`}</>}
           </button>
           {joining && <p className="mt-3 text-[12px] text-white/60">{chosen.length === 1 ? `${chosen[0].name} is` : 'They\'re'} reading the numbers and the last 24 hours. A few seconds.</p>}
+          <div className="mt-3"><button onClick={testVoices} disabled={testing || !agents.length} className="text-[12px] text-white/70 hover:text-white inline-flex items-center gap-1.5 underline-offset-2 hover:underline disabled:opacity-50"><Volume2 size={13} /> {testing ? 'Speaking…' : 'Test voices first'}</button></div>
           {!CAN_MIC && <p className="mt-3 text-[11.5px] text-white/50">This browser can't use the microphone here, so you'll type.</p>}
         </div>
 
@@ -523,6 +689,10 @@ export default function TeamCall() {
                     <span className="block text-[13px] font-medium text-[#101828] truncate">{c.status === 'live' ? 'In progress' : c.headline || 'Standup call'}</span>
                     <span className="block text-[11.5px] text-[#667085]">{new Date(c.createdAt).toLocaleString('en-GB', { timeZone: 'Africa/Lagos', weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {c.questions} question{c.questions === 1 ? '' : 's'} · {c.started} action{c.started === 1 ? '' : 's'}</span>
                   </span>
+                  {c.status !== 'live' && (
+                    <span role="button" tabIndex={0} title="Continue this meeting" onClick={(e) => { e.stopPropagation(); if (!joining) resume(c._id); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); resume(c._id); } }}
+                      className="rounded-full px-2.5 py-1 text-[11.5px] font-semibold text-white inline-flex items-center gap-1 flex-shrink-0 hover:brightness-110" style={{ background: '#12B76A' }}><Phone size={11} /> Continue</span>
+                  )}
                   <ChevronRight size={15} className="text-[#98A2B3]" />
                 </button>
               ))}
@@ -533,7 +703,10 @@ export default function TeamCall() {
           <div className="mt-4 glass-card p-4">
             <div className="flex items-center justify-between gap-2 mb-3">
               <p className="text-[13.5px] font-semibold text-[#101828]">{review.headline || 'Standup call'}</p>
-              <button className="btn-ghost p-1 rounded-lg" onClick={() => setReview(null)}><X size={15} /></button>
+              <span className="flex items-center gap-2">
+                <button className="rounded-full px-3 py-1 text-[12px] font-semibold text-white inline-flex items-center gap-1 disabled:opacity-60 hover:brightness-110" style={{ background: '#12B76A' }} disabled={joining} onClick={() => resume(review._id)}><Phone size={12} /> Continue this meeting</button>
+                <button className="btn-ghost p-1 rounded-lg" onClick={() => setReview(null)}><X size={15} /></button>
+              </span>
             </div>
             <Transcript lines={review.transcript} who={who} />
             {!!review.proposals?.length && (
@@ -588,7 +761,8 @@ export default function TeamCall() {
                 </span>
               )}
               {(speaking || queue.current.length > 0) && <button className="rounded-lg px-2 py-1 text-[11.5px] text-white/80 hover:bg-white/10 inline-flex items-center gap-1" onClick={skip} title="Skip to the end"><SkipForward size={13} /> Skip</button>}
-              {CAN_SPEAK && <button className="rounded-lg p-1.5 text-white/80 hover:bg-white/10" onClick={() => { if (voiceOn) window.speechSynthesis.cancel(); else unlockSpeech(); blockedWarned.current = false; setVoiceOn((v) => !v); }} title={voiceOn ? 'Mute the team' : 'Hear the team'}>{voiceOn ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>}
+              <button className="rounded-lg px-2 py-1 text-[11.5px] text-white/80 hover:bg-white/10 inline-flex items-center gap-1 disabled:opacity-50" onClick={testVoices} disabled={testing} title="Play a test line"><Volume2 size={13} /> {testing ? 'Speaking…' : 'Test voices'}</button>
+              <button className="rounded-lg p-1.5 text-white/80 hover:bg-white/10" onClick={() => { if (voiceOn) stopVoice(); else unlockSpeech(); setVoiceOn((v) => !v); }} title={voiceOn ? 'Mute the team' : 'Hear the team'}>{voiceOn ? <Volume2 size={16} /> : <VolumeX size={16} />}</button>
             </div>
           </div>
 
@@ -600,6 +774,14 @@ export default function TeamCall() {
                 onClick={() => live && crew.length > 1 && setTo((t) => (t === a.key ? 'team' : a.key))} />
             ))}
           </div>
+
+          {voiceIssue && (
+            <div className="mt-3 rounded-xl px-4 py-2.5 flex items-center gap-3 text-[12.5px]" style={{ background: 'rgba(217,45,32,.15)', border: '1px solid rgba(240,68,56,.4)' }}>
+              <VolumeX size={15} className="text-[#FDA29B] flex-shrink-0" />
+              <span className="text-white/85 flex-1">The team's voices aren't playing. Captions keep going. Tap <b>Test voices</b> and check the computer's volume and output.</span>
+              <button onClick={() => setVoiceIssue(false)} className="text-white/60 hover:text-white"><X size={14} /></button>
+            </div>
+          )}
 
           {/* Captions */}
           <div className="mt-3 min-h-[64px] rounded-xl px-4 py-3 flex items-center" style={{ background: 'rgba(255,255,255,.05)' }}>
@@ -650,7 +832,8 @@ export default function TeamCall() {
           ) : (
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
               <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-white bg-white/10 hover:bg-white/15 inline-flex items-center gap-1.5" onClick={() => navigate('/team')}><ArrowLeft size={14} /> Back to the AI team</button>
-              <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-white inline-flex items-center gap-1.5" style={{ background: '#12B76A' }} onClick={() => { const m = call.members; setCall(null); join(true, m); }}><Phone size={14} /> Call again</button>
+              <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-white inline-flex items-center gap-1.5 disabled:opacity-60" style={{ background: '#12B76A' }} disabled={joining || ending} onClick={() => resume(call._id)}>{joining ? <Spinner size={14} /> : <Phone size={14} />} Continue this meeting</button>
+              <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-white bg-white/10 hover:bg-white/15 inline-flex items-center gap-1.5 disabled:opacity-60" disabled={joining} onClick={() => { const m = call.members; setCall(null); join(true, m); }}>New call</button>
             </div>
           )}
           {live && (

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Play, Pause, RefreshCw, Send, Check, X, Sunrise, Users, Zap, Activity, Inbox, ListChecks, FileText,
-  TrendingUp, TrendingDown, Eye, UserPlus, CalendarCheck, Mail, Share2, ChevronDown, Bot, Phone, ShieldCheck, MessageCircle, ExternalLink, Brain, Plus,
+  TrendingUp, TrendingDown, Eye, UserPlus, CalendarCheck, Mail, Share2, ChevronDown, Bot, Phone, ShieldCheck, MessageCircle, ExternalLink, Brain, Plus, Target, Timer, Megaphone, HeartHandshake,
 } from 'lucide-react';
 import { EmailsTab, EmailPreview, TaskDetail, Department, usePaged, Pager, SectionTitle } from '../components/aiTeam/Details';
 import Office from '../components/aiTeam/Office';
@@ -302,6 +302,59 @@ function Feed({ items, agents, filter, setFilter, onTask }) {
 }
 
 // ── Approvals ───────────────────────────────────────────────────────
+// Ada asking to change the posting rules: what they are now, what she wants.
+// Nothing changes until you approve (server posting guard, Lagos time).
+function RulesRequest({ task, agent, onDone }) {
+  const [busy, setBusy] = useState('');
+  const r = task.input.rules;
+  const quiet = (x) => (x?.quiet ? `${x.quiet.from}–${x.quiet.to}` : '–');
+  const rows = [
+    ['Posts a day', String(r.before?.maxPerDay ?? '–'), String(r.after?.maxPerDay ?? '–')],
+    ['Hours between posts', String(r.before?.minGapHours ?? '–'), String(r.after?.minGapHours ?? '–')],
+    ['Quiet hours (Lagos)', quiet(r.before), quiet(r.after)],
+  ];
+  const decide = async (yes) => {
+    setBusy(yes ? 'yes' : 'no');
+    try {
+      await (yes ? aiTeamAPI.approve(task._id) : aiTeamAPI.reject(task._id));
+      toast.success(yes ? 'Posting rules changed' : 'Turned down');
+      onDone();
+    } catch (e) { toast.error(errMsg(e)); } finally { setBusy(''); }
+  };
+  return (
+    <div className="glass-card p-4">
+      <div className="flex items-start gap-3">
+        <Avatar agent={agent} size={34} />
+        <div className="min-w-0 flex-1">
+          <p className="text-[13.5px] font-semibold text-[#101828]">{task.summary || task.title || 'Change the posting rules'}</p>
+          <p className="text-[12px] text-[#667085]">{agent.name} · {agent.role} · {ago(task.updatedAt)}</p>
+        </div>
+        <Pill tone="#be185d" bg="#FDF2F8"><Share2 size={10} />Posting rules</Pill>
+      </div>
+      <div className="mt-3 rounded-xl p-3" style={{ background: '#FDF2F8', border: '1px solid #FBCFE8' }}>
+        {r.reason && <p className="text-[12.5px] text-[#344054] mb-2">{r.reason}</p>}
+        <table className="text-[12.5px]">
+          <thead><tr className="text-[11px] text-[#98A2B3]"><th /><th className="text-left font-medium pr-6">Now</th><th className="text-left font-medium">Asked for</th></tr></thead>
+          <tbody>
+            {rows.map(([l, a, b]) => (
+              <tr key={l}><td className="text-[#667085] pr-6 py-0.5">{l}</td><td className="pr-6 text-[#344054] tabular-nums">{a}</td><td className={`tabular-nums ${a === b ? 'text-[#344054]' : 'font-bold text-[#be185d]'}`}>{a === b ? b : `→ ${b}`}</td></tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="mt-2 text-[11px] text-[#667085]">Nothing changes until you approve. Instagram can restrict accounts that post too much, too close together or at night.</p>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+        <button className="btn-ghost px-3 py-1.5 rounded-lg text-[12.5px] inline-flex items-center gap-1 disabled:opacity-50" disabled={!!busy} onClick={() => decide(false)}>
+          {busy === 'no' ? <Spinner size={12} /> : <X size={13} />} Turn down
+        </button>
+        <button className="btn-primary px-3 py-1.5 rounded-lg text-[12.5px] inline-flex items-center gap-1 disabled:opacity-50" disabled={!!busy} onClick={() => decide(true)}>
+          {busy === 'yes' ? <Spinner size={12} /> : <Check size={13} />} Approve
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Approval({ task, agent, onDone, agents }) {
   const [busy, setBusy] = useState('');
   const [prospects, setProspects] = useState(() => (task.input.prospects || []).map((p) => p.id));
@@ -576,6 +629,154 @@ function Report({ r, agents }) {
   );
 }
 
+// ── Results ─────────────────────────────────────────────────────────
+// Outcomes, not activity (server GET /ai-team/results): what happened to the
+// emails, the sales pipeline, sign-ups and demos that followed, customers,
+// social and articles, and how fast each agent works. Opens aren't tracked,
+// so emails are judged by delivery and what follows.
+const secs = (n) => (n == null ? '–' : n < 60 ? `${Math.round(n)}s` : n < 3600 ? `${Math.round(n / 60)} min` : `${(n / 3600).toFixed(1)} h`);
+const num = (n) => (n == null ? '–' : Number(n).toLocaleString('en-GB'));
+const pctOf = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : '–');
+
+function ResultStat({ icon: Icon, color, label, value, sub }) {
+  return (
+    <div className="glass-card px-3.5 py-3" style={{ borderTop: `3px solid ${color}` }}>
+      <div className="flex items-center gap-1.5 text-[11.5px] text-[#667085]"><Icon size={13} style={{ color }} />{label}</div>
+      <div className="mt-1 text-[22px] leading-none font-semibold text-[#101828]">{value}</div>
+      {sub && <div className="mt-1 text-[11.5px] text-[#667085]">{sub}</div>}
+    </div>
+  );
+}
+function Mini({ v, l, tone = '#101828' }) {
+  return <div className="min-w-0"><div className="text-[17px] font-semibold leading-tight tabular-nums" style={{ color: tone }}>{v}</div><div className="text-[11px] text-[#667085] leading-tight">{l}</div></div>;
+}
+function ResultBox({ icon: Icon, color, title, hint, children }) {
+  return (
+    <div className="glass-card p-4 min-w-0">
+      <div className="mb-3">
+        <p className="text-[11.5px] font-semibold uppercase tracking-wide inline-flex items-center gap-1.5" style={{ color }}><Icon size={13} />{title}</p>
+        {hint && <p className="text-[11.5px] text-[#98A2B3] mt-0.5">{hint}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function ResultsTab({ agents }) {
+  const [days, setDays] = useState(7);
+  const [r, setR] = useState(null);
+  useEffect(() => {
+    let live = true;
+    setR(null);
+    aiTeamAPI.results(days).then(({ data }) => { if (live) setR(data); }).catch((e) => toast.error(errMsg(e)));
+    return () => { live = false; };
+  }, [days]);
+  const toggle = (
+    <div className="tabs">
+      {[7, 30].map((d) => <button key={d} className="tab" style={days === d ? { background: '#fff', color: '#101828', boxShadow: '0 1px 2px rgba(16,24,40,.06)' } : undefined} onClick={() => setDays(d)}>{d} days</button>)}
+    </div>
+  );
+  const who = (k) => agents.find((a) => a.key === k);
+  return (
+    <section>
+      <SectionTitle title="What the team's work produced" hint="Outcomes, not activity: what happened to every email, the sign-ups and demos that followed, customers, posts and articles, and how fast each agent works. The team reads these numbers in every meeting." right={toggle} />
+      {!r ? <div className="flex justify-center py-16"><Spinner size={22} /></div> : (
+        <>
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-4">
+            <ResultStat icon={Mail} color="#2E90FA" label="Emails sent by the team" value={num(r.emails?.total)} sub={`${num(r.emails?.delivered)} delivered · ${num(r.emails?.bounced)} bounced · opens not tracked`} />
+            <ResultStat icon={Target} color="#7C3AED" label="Prospects pitched / found" value={`${num(r.sales?.emailed)} / ${num(r.sales?.found)}`} sub={`${num(r.sales?.interested)} interested · ${num(r.sales?.converted)} converted`} />
+            <ResultStat icon={UserPlus} color="#12B76A" label="Sign-ups · demos" value={`${num(r.outcomes?.signups)} · ${num(r.outcomes?.demos)}`} sub={`${num(r.outcomes?.fromEmailed?.signups)} sign-ups and ${num(r.outcomes?.fromEmailed?.demos)} demos from emailed prospects`} />
+            <ResultStat icon={Megaphone} color="#ec4899" label="Posts and articles" value={num((r.social?.posted || 0) + (r.content?.articles?.length || 0))} sub={`${num((r.social?.reactions || 0) + (r.social?.comments || 0) + (r.social?.likes || 0))} social engagements · ${num(r.content?.views)} article views`} />
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <ResultBox icon={Mail} color="#175CD3" title="Emails, by job" hint="Delivered and bounced come from the email provider. Opens aren't tracked, so emails are judged by delivery and what follows.">
+              {r.emails?.byJob?.length ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-[12px]">
+                    <thead><tr className="text-[10.5px] text-[#98A2B3] uppercase tracking-wide text-left"><th className="py-1.5 font-semibold">Job</th><th className="text-right font-semibold">Sent</th><th className="text-right font-semibold">Delivered</th><th className="text-right font-semibold">Bounced</th></tr></thead>
+                    <tbody className="divide-y divide-[#F2F4F7]">
+                      {r.emails.byJob.map((j) => {
+                        const a = who(j.agent);
+                        return (
+                          <tr key={`${j.agent}-${j.job}`}>
+                            <td className="py-2 pr-2"><span className="inline-flex items-center gap-2">{a && <Avatar agent={a} size={20} />}<span className="font-semibold text-[#101828]">{j.label || j.job}</span>{a && <span className="text-[#98A2B3]">· {a.name}</span>}</span></td>
+                            <td className="text-right tabular-nums">{num(j.sent)}</td>
+                            <td className="text-right tabular-nums">{num(j.delivered)} <span className="text-[#98A2B3]">({pctOf(j.delivered, j.sent)})</span></td>
+                            <td className={`text-right tabular-nums ${j.bounced ? 'text-[#B42318] font-semibold' : ''}`}>{num(j.bounced)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : <p className="py-6 text-center text-[12.5px] text-[#667085]">No emails sent in this period.</p>}
+            </ResultBox>
+
+            <ResultBox icon={Timer} color="#B54708" title="Speed and reliability" hint="How long work waits before it starts, how long it takes, and how much of it succeeds.">
+              <div className="overflow-x-auto">
+                <table className="w-full text-[12px]">
+                  <thead><tr className="text-[10.5px] text-[#98A2B3] uppercase tracking-wide text-left"><th className="py-1.5 font-semibold">Agent</th><th className="text-right font-semibold">Done</th><th className="text-right font-semibold">Failed</th><th className="text-right font-semibold">Success</th><th className="text-right font-semibold">Starts in</th><th className="text-right font-semibold">Takes</th><th className="text-right font-semibold" title="Work agreed in meetings: done / still open">Agreed</th></tr></thead>
+                  <tbody className="divide-y divide-[#F2F4F7]">
+                    {agents.map((a) => {
+                      const x = r.speed?.[a.key] || {};
+                      return (
+                        <tr key={a.key}>
+                          <td className="py-2 pr-2"><span className="inline-flex items-center gap-2"><Avatar agent={a} size={20} /><span className="font-semibold text-[#101828]">{a.name}</span></span></td>
+                          <td className="text-right tabular-nums">{num(x.done ?? 0)}</td>
+                          <td className={`text-right tabular-nums ${x.failed ? 'text-[#B42318]' : ''}`}>{num(x.failed ?? 0)}</td>
+                          <td className={`text-right tabular-nums ${x.successRate != null && x.successRate < 90 ? 'text-[#B42318] font-semibold' : 'text-[#067647]'}`}>{x.successRate != null ? `${x.successRate}%` : '–'}</td>
+                          <td className="text-right tabular-nums">{secs(x.medianStartSec)}</td>
+                          <td className="text-right tabular-nums">{secs(x.medianRunSec)}</td>
+                          <td className="text-right tabular-nums">{num(x.agreedDone ?? 0)} <span className="text-[#98A2B3]">/ {num(x.agreedOpen ?? 0)} open</span></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </ResultBox>
+
+            <ResultBox icon={Target} color="#6941C6" title="Sales pipeline">
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-3">
+                <Mini v={num(r.sales?.found)} l="prospects found" />
+                <Mini v={num(r.sales?.emailed)} l="pitched" />
+                <Mini v={num(r.sales?.followedUp)} l="followed up" />
+                <Mini v={num(r.sales?.interested)} l="interested" tone="#6941C6" />
+                <Mini v={num(r.sales?.converted)} l="converted" tone="#067647" />
+              </div>
+              <div className="mt-3 pt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-[#F2F4F7]">
+                <Mini v={num(r.outcomes?.signups)} l="sign-ups" tone="#067647" />
+                <Mini v={num(r.outcomes?.demos)} l="demos booked" tone="#067647" />
+                <Mini v={num(r.outcomes?.fromEmailed?.signups)} l="sign-ups we'd emailed" />
+                <Mini v={num(r.outcomes?.fromEmailed?.demos)} l="demos we'd emailed" />
+              </div>
+            </ResultBox>
+
+            <ResultBox icon={HeartHandshake} color="#ec4899" title="Customers, social and content">
+              <div className="grid grid-cols-3 gap-3">
+                <Mini v={num(r.customers?.checkIns)} l="customer check-ins" />
+                <Mini v={num(r.customers?.sites)} l="sites reached" />
+                <Mini v={num(r.customers?.quiet)} l="quiet sites" tone={r.customers?.quiet ? '#B54708' : '#101828'} />
+                <Mini v={num(r.social?.posted)} l="posts" />
+                <Mini v={num(r.social?.failed)} l="posts failed" tone={r.social?.failed ? '#B42318' : '#101828'} />
+                <Mini v={num((r.social?.reactions || 0) + (r.social?.likes || 0))} l={`reactions & likes · ${num(r.social?.comments)} comments`} />
+                <Mini v={num(r.content?.articles?.length || 0)} l="articles" />
+                <Mini v={num(r.content?.views)} l="article views" />
+              </div>
+              {!!r.content?.articles?.length && (
+                <ul className="mt-3 pt-3 space-y-1 text-[12px] border-t border-[#F2F4F7]">
+                  {r.content.articles.map((a) => <li key={a.url || a.title} className="truncate">{a.url ? <a href={a.url} target="_blank" rel="noreferrer" className="text-[#175CD3] hover:underline">{a.title}</a> : a.title} <span className="text-[#98A2B3]">· {num(a.views)} views</span></li>)}
+                </ul>
+              )}
+            </ResultBox>
+          </div>
+          {r.since && <p className="mt-3 text-[11px] text-[#98A2B3]">Since {lagos(r.since, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} Lagos</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
 // ── Page ────────────────────────────────────────────────────────────
 // Michael hands out work: to one agent or the whole team, optionally by
 // when. It starts now; the list below follows it to done.
@@ -665,6 +866,7 @@ function Rule({ agents, onSaved }) {
 
 const SECTIONS = [
   { key: 'overview', label: 'Overview', icon: Activity },
+  { key: 'results', label: 'Results', icon: Target },
   { key: 'tasks', label: 'Tasks', icon: ListChecks },
   { key: 'inbox', label: 'Inbox', icon: Inbox },
   { key: 'reports', label: 'Reports', icon: FileText },
@@ -822,6 +1024,9 @@ export default function AiTeam() {
         </>
       )}
 
+      {/* ── Results: what the work produced ─────────────────────────── */}
+      {section === 'results' && <ResultsTab agents={agents} />}
+
       {/* ── Tasks: give work, follow it ─────────────────────────────── */}
       {section === 'tasks' && (
         <>
@@ -859,8 +1064,13 @@ export default function AiTeam() {
           </div>
           {inboxTab === 'approvals' && (
             <div className="space-y-3">
-              {approvals.length ? approvalsPaged.rows.map((t) => <Approval key={t._id} task={t} agents={agents} agent={agentOf[t.agent] || { name: t.agent, color: '#98A2B3', role: '' }} onDone={() => { load(); }} />)
-                : <p className="glass-card px-4 py-10 text-center text-[13px] text-[#667085]">Nothing waiting. Emails Funmi isn't sure about (or every email, for an agent off autopilot) show up here.</p>}
+              {approvals.length ? approvalsPaged.rows.map((t) => {
+                const agent = agentOf[t.agent] || { name: t.agent, color: '#98A2B3', role: '' };
+                return t.input?.rules || t.job === 'posting-rules'
+                  ? (t.input?.rules ? <RulesRequest key={t._id} task={t} agent={agent} onDone={() => { load(); }} /> : null)
+                  : <Approval key={t._id} task={t} agents={agents} agent={agent} onDone={() => { load(); }} />;
+              })
+                : <p className="glass-card px-4 py-10 text-center text-[13px] text-[#667085]">Nothing waiting. Emails Funmi isn't sure about (or every email, for an agent off autopilot) show up here, along with any change to the posting rules Ada asks for.</p>}
               <Pager paged={approvalsPaged} label="batches" />
             </div>
           )}
