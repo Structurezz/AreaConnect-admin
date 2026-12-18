@@ -19,6 +19,7 @@ const BOX = {
   kemi:  { x: 20,  y: 120, w: 210, h: 150 },
   ada:   { x: 20,  y: 300, w: 210, h: 150 },
   web:   { x: 290, y: 220, w: 140, h: 130 },
+  sade:  { x: 495, y: 124, w: 215, h: 76 },
   tunde: { x: 495, y: 210, w: 215, h: 150 },
   demos: { x: 790, y: 220, w: 140, h: 130 },
   ngozi: { x: 970, y: 210, w: 210, h: 150 },
@@ -113,6 +114,23 @@ function Desk({ a, box, dept, now, pulse, onOpen }) {
           </span>
         )}
       </div>
+    </button>
+  );
+}
+
+// Sade (lead researcher) sits in the sales office, feeding Tunde.
+function LeadDesk({ a, box, now, pulse, onOpen }) {
+  const working = a.state === 'working';
+  const fresh = pulse && now - pulse < 4000;
+  return (
+    <button onClick={() => onOpen(a.key)} style={{ ...at(box), '--c': a.color, '--c2': `${a.color}55`, background: working ? `linear-gradient(160deg, ${a.color}18, #fff 60%)` : '#fff', border: `1px solid ${a.color}${working ? '' : '44'}`, outline: fresh ? `2px solid ${a.color}` : 'none', outlineOffset: 3 }}
+      className={`rounded-2xl px-3 py-2 text-left flex flex-col transition-transform hover:-translate-y-0.5 ${working ? 'of-glow' : ''}`}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[9.5px] font-bold uppercase tracking-[0.12em]" style={{ color: a.color }}>Sales · leads</span>
+        <Status a={a} now={now} />
+      </div>
+      <p className="mt-1 text-[10px] font-semibold text-[#101828] truncate">{a.name} <span className="font-normal text-[#98A2B3]">· {a.today.done} sweeps today</span></p>
+      <p className="text-[10.5px] leading-snug text-[#344054] line-clamp-2">{working ? a.current.title : a.last?.text || 'Finds 100–200 fresh leads a day'}</p>
     </button>
   );
 }
@@ -292,6 +310,7 @@ export default function Office({ agents, metrics: m, pulses = {}, feed = [], con
           <Desk a={A.ada} box={BOX.ada} dept="Social" now={now} pulse={pulses.ada} onOpen={onOpen} />
           <Station box={BOX.web} icon={Globe} spin title="Website" color="#38bdf8" big={m.site.visitors7} bigLabel="visitors this week"
             lines={[`${m.site.views24} views today`, `${m.site.visitorsChange >= 0 ? '+' : ''}${m.site.visitorsChange}% vs last week`, `fed by ${m.content.articles7} articles · ${m.social.posted7} posts`]} />
+          {A.sade && <LeadDesk a={A.sade} box={BOX.sade} now={now} pulse={pulses.sade} onOpen={onOpen} />}
           <Desk a={A.tunde} box={BOX.tunde} dept="Sales" now={now} pulse={pulses.tunde} onOpen={onOpen} />
           <Station box={BOX.demos} icon={CalendarCheck} title="Demos & sign-ups" color="#a78bfa" big={m.demos.upcoming} bigLabel="demos ahead"
             lines={[`${m.signups.estates7} sign-ups this week`, `${m.signups.trials} on trial · ${m.signups.active} paying`, `${m.sales.total} in the pipeline`]} />

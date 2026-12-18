@@ -134,7 +134,7 @@ function QualityDesk({ a, now, pulse, onOpen }) {
   );
 }
 
-const DEPT = { bayo: 'Growth HQ', chidi: 'Marketing', kemi: 'Content', ada: 'Social', tunde: 'Sales', ngozi: 'Customers', funmi: 'Quality desk' };
+const DEPT = { bayo: 'Growth HQ', chidi: 'Marketing', kemi: 'Content', ada: 'Social', tunde: 'Sales', sade: 'Sales · leads', ngozi: 'Customers', funmi: 'Quality desk' };
 
 export default function Pipeline({ agents, metrics: m, pulses = {}, onOpen }) {
   const now = useNow(1000);
@@ -156,6 +156,7 @@ export default function Pipeline({ agents, metrics: m, pulses = {}, onOpen }) {
       </div>
       <Edge vertical={vertical} color={A.tunde.color} active={act('tunde')} burst={burst('tunde')} label={`${m.sales.newProspects24} found · ${m.sales.contacted24} emailed / 24 h`} />
       <div style={vertical ? undefined : { flex: '0 0 22%' }}>
+        {A.sade && <div className="mb-2"><Office a={A.sade} now={now} pulse={pulses.sade} onOpen={onOpen} /></div>}
         <Office a={A.tunde} now={now} pulse={pulses.tunde} onOpen={onOpen} />
       </div>
       <Edge vertical={vertical} color="#f59e0b" active={act('tunde')} label={`${m.sales.total} in pipeline`} />
