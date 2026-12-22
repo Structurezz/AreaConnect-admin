@@ -88,6 +88,49 @@ function AiCost({ u }) {
   );
 }
 
+// Emeka's ladder: every agent's rank (Novice → Ultimate), moved each evening
+// on the sign-ups credited to them.
+function Ranks({ r, agents, onOpen }) {
+  const top = r.ladder.length - 1;
+  const rows = Object.entries(r.agents).sort(([, a], [, b]) => b.rank - a.rank);
+  return (
+    <div className="glass-card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <p className="text-[13px] text-[#475467]">
+          <span className="font-semibold text-[#101828]">{r.today?.total ?? 0} sign-up{r.today?.total === 1 ? '' : 's'} today</span>
+          {r.last && <> · last review {new Date(r.last.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}: {r.last.total} sign-up{r.last.total === 1 ? '' : 's'}</>}
+        </p>
+        <button className="text-[12px] font-semibold text-[#B42318] hover:underline" onClick={() => onOpen('emeka')}>Emeka's work &rsaquo;</button>
+      </div>
+      {r.last?.say && <p className="text-[12.5px] text-[#101828] rounded-lg px-3 py-2 mb-3" style={{ background: '#FEF3F2' }}>{r.last.say}</p>}
+      <div className="flex flex-col gap-2">
+        {rows.map(([k, a]) => {
+          const ag = agents.find((x) => x.key === k);
+          const h = a.history[a.history.length - 1];
+          const move = !h ? null : h.to > h.from ? ['▲', '#067647'] : h.to < h.from ? ['▼', '#B42318'] : ['–', '#667085'];
+          return (
+            <div key={k} className="flex items-center gap-3 rounded-lg px-3 py-2" style={{ background: '#F9FAFB', border: '1px solid #F2F4F7' }}>
+              {ag && <Avatar agent={ag} size={28} />}
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13px] font-semibold text-[#101828]">{ag?.name || k}</span>
+                  <span className="rounded-full px-2 py-0.5 text-[11px] font-bold" style={a.rank === top ? { background: '#101828', color: '#FEC84B' } : { background: '#fff', color: ag?.color || '#344054', border: `1px solid ${ag?.color || '#D0D5DD'}` }}>{a.name}</span>
+                  {move && <span className="text-[11px] font-bold" style={{ color: move[1] }}>{move[0]}</span>}
+                  <span className="text-[11.5px] text-[#667085]">{r.today?.per?.[k] ?? 0} today · {a.credit}</span>
+                </div>
+                {a.note && <p className="text-[12px] text-[#475467] mt-0.5 line-clamp-2">{a.note}</p>}
+              </div>
+              <div className="hidden sm:flex gap-0.5" title={`Rank ${a.rank + 1} of ${r.ladder.length}`}>
+                {r.ladder.map((n, i) => <span key={n} className="w-2 h-4 rounded-sm" style={{ background: i <= a.rank ? (ag?.color || '#344054') : '#EAECF0' }} />)}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function Playbook({ p }) {
   const cols = [
     ['Works', p.wins, '#067647', '#ECFDF3'],
@@ -996,7 +1039,7 @@ export default function AiTeam() {
         <>
           <section className="mb-8">
             <Office agents={agents} metrics={data.metrics} pulses={pulses} feed={feed} connected={connected} onOpen={setDept}
-              description={`Seven AI agents working around the clock. Morning report at ${data.schedule.morning}, standup at ${data.schedule.standup} (Lagos). Tap a desk to see that agent's work.`}
+              description={`Nine AI agents working around the clock. Morning report at ${data.schedule.morning}, standup at ${data.schedule.standup} (Lagos). Tap a desk to see that agent's work.`}
               actions={(
                 <button className="rounded-full px-4 py-2 text-[13px] font-semibold text-[#344054] bg-white hover:bg-[#F9FAFB] inline-flex items-center gap-1.5 disabled:opacity-50" style={{ border: '1px solid #D0D5DD' }} disabled={!!holding} onClick={() => hold('morning')}>{holding === 'morning' ? <Spinner size={14} /> : <Sunrise size={14} />} Morning report now</button>
               )} />
@@ -1005,6 +1048,12 @@ export default function AiTeam() {
             <SectionTitle title="The numbers" hint="Where the company stands right now, from the live database." />
             <Metrics m={data.metrics} />
           </section>
+          {data.ranks && (
+            <section className="mb-8">
+              <SectionTitle title="Ranks" hint={`Sign-ups only. Every evening Emeka promotes whoever brought sign-ups and demotes whoever didn't: ${data.ranks.ladder.join(' → ')}.`} />
+              <Ranks r={data.ranks} agents={agents} onOpen={setDept} />
+            </section>
+          )}
           {data.usage && (
             <section className="mb-8">
               <SectionTitle title="What the AI costs" hint={`Every AI call the team makes, priced at Google's rates (₦${data.usage.rate.toLocaleString()} to the dollar). Tracking since ${data.usage.trackingSince}.`} />
